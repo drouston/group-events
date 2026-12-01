@@ -324,6 +324,32 @@
             color: #c62828;
         }
 
+        tr.event-row td.status-cell {
+            white-space: normal;
+        }
+
+        .status-badge.tentative-clear {
+            display: inline-block;
+            padding: 3px 10px;
+            margin-top: 2px;
+            font-size: 11px;
+        }
+
+        .tentative-clear {
+            border: none;
+            cursor: pointer;
+            font-family: inherit;
+        }
+
+        .tentative-clear:hover {
+            background: #ffe0b2;
+        }
+
+        .tentative-clear:disabled {
+            opacity: 0.5;
+            cursor: default;
+        }
+
         .pill-actions {
             display: none;
             position: absolute;
@@ -895,7 +921,7 @@
 
         // Second status axis: what is happening to the show, independent of review.
         const EVENT_STATUS_BADGES = {
-            tentative: '<span class="status-badge status-pending" title="Missing from the latest scrape. Confirmed canceled if missing again.">Tentative</span>',
+            tentative: '<button type="button" class="status-badge status-pending tentative-clear" data-action="clear-tentative" title="Missing from the latest scrape. Confirmed canceled if missing again. Click to clear the flag.">Tentative ✕</button>',
             postponed: '<span class="status-badge status-pending">Postponed</span>'
         };
 
@@ -1237,6 +1263,7 @@
                         <button class="approve" data-action="approve" title="Approve New: publish as its own event">✓</button>
                         ${event.duplicate_of_id ? `<button class="edit" data-action="update" title="Update #${event.duplicate_of_id} with this row's details, then reject this row">↻</button>` : ''}
                         <button class="reject" data-action="reject" title="Reject">✗</button>
+                        ${event.event_status === 'tentative' ? `<button class="tentative-clear" data-action="clear-tentative" title="Clear the tentative flag">Clear flag</button>` : ''}
                    </span>`
                 : '';
 
@@ -1637,7 +1664,9 @@
             }
             if (!row) return;
 
-            if (action === 'approve') {
+            if (action === 'clear-tentative') {
+                clearTentative(row, button);
+            } else if (action === 'approve') {
                 approveEvent(row);
             } else if (action === 'reject') {
                 rejectEvent(row);
@@ -1717,6 +1746,24 @@
                 row.style.background = '#e8f5e9';
                 setTimeout(() => markReviewed(row, approvedChanges(row)), 500);
                 setTimeout(() => keyProcessing = false, 1000);
+            });
+        }
+
+        function clearTentative(row, button) {
+            button.disabled = true;
+            fetch('/clear_tentative', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({id: row.dataset.id})
+            })
+            .then(response => response.json().then(data => ({ok: response.ok, data})))
+            .then(({ok, data}) => {
+                if (!ok) throw new Error(data.message || 'Clear failed');
+                markReviewed(row, {event_status: 'scheduled'});
+            })
+            .catch(err => {
+                button.disabled = false;
+                alert('Clear failed: ' + err.message);
             });
         }
 

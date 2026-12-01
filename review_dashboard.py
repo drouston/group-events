@@ -833,6 +833,24 @@ def do_set_recurring(event_id, value):
     conn.commit()
     conn.close()
 
+def do_clear_tentative(event_id):
+    """Clear a first-miss flag. The next miss starts the two-miss count over."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    ph = '%s' if DATABASE_URL else '?'
+    c.execute(f"""UPDATE events SET cancel_flagged_at = NULL, event_status = 'scheduled'
+                  WHERE id = {ph} AND event_status = 'tentative'""", (event_id,))
+    cleared = c.rowcount
+    conn.commit()
+    conn.close()
+    return cleared
+
+@app.route('/clear_tentative', methods=['POST'])
+def clear_tentative():
+    if not do_clear_tentative(request.json['id']):
+        return jsonify({'status': 'error', 'message': 'Event is no longer tentative; refresh the list'}), 409
+    return jsonify({'status': 'success'})
+
 @app.route('/batch_set_recurring', methods=['POST'])
 def batch_set_recurring():
     payload = request.json
