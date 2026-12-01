@@ -15,7 +15,7 @@ REVIEW_AT = 55
 SIBLING_CAP = 74
 TIE_MARGIN = 10
 POSTPONE_TITLE_SIM = 85
-# Days of past rows loaded as candidates (±1-day matches, recurrence history).
+# Days of past rows loaded as candidates (recurrence history).
 HISTORY_DAYS = 7
 
 LINK_FIELDS = ('ticket_url', 'event_url')
@@ -34,7 +34,7 @@ def is_multi_venue_feed(venue_config):
 def venue_profile(venue_config):
     """Per-venue identity rules, read only from the unified-matching settings:
     link_trust (key | evidence | ignore | drop per link field, default evidence),
-    multi_show and link_ignore_patterns. Links to the venue's own pages never count."""
+    multi_show, allows_multi_day and link_ignore_patterns. Links to the venue's own pages never count."""
     cfg = venue_config or {}
     trust = {f: 'evidence' for f in LINK_FIELDS}
     trust.update(cfg.get('link_trust', {}))
@@ -45,6 +45,7 @@ def venue_profile(venue_config):
         'ignore_patterns': [re.compile(p) for p in cfg.get('link_ignore_patterns', [])],
         'generic_links': generic,
         'multi_show': bool(cfg.get('multi_show')),
+        'multi_day': bool(cfg.get('allows_multi_day')),
         'excluded': is_multi_venue_feed(cfg),
     }
 
@@ -112,11 +113,6 @@ def _date(d):
         return None
 
 
-def _after_midnight(minutes):
-    # Only a 12am-3am start has an ambiguous date; an 11pm show's date is unambiguous.
-    return minutes is not None and minutes <= 3 * 60
-
-
 # ---------- features ----------
 
 def venue_score(listing, cand, ctx):
@@ -134,9 +130,7 @@ def time_score(listing, cand, ctx):
     a, b = _show_minutes(listing), _show_minutes(cand)
     if a is None or b is None:
         return 0
-    # A day-apart candidate is only admitted near midnight, where the two dates are usually
-    # the same show under different date conventions, so compare clock times.
-    diff = min(abs(a - b), 1440 - abs(a - b))
+    diff = abs(a - b)
     if diff <= 15:
         return 25
     if diff <= 75:
@@ -208,17 +202,24 @@ def score(listing, cand, ctx):
 
 # ---------- blocking ----------
 
-def in_block(listing, cand):
+def _in_range(d, start, record):
+    end = _date(record.get('end_date'))
+    return bool(end and start <= d <= end)
+
+
+def in_block(listing, cand, profile):
+    """Same date, or at allows_multi_day venues a date inside the other side's range. Dates
+    are taken as extracted; a day-off read goes to postponement routing (2026-11-30)."""
     a, b = _date(listing.get('start_date')), _date(cand.get('start_date'))
     if a is None or b is None:
         return False
-    gap = abs((a - b).days)
-    if gap == 0:
+    if a == b:
         return True
-    if gap > 1 or cand.get('recurring') in ('yes', 'possible'):
+    # Timed nights never share a range: ATG dates a one-night show through the next day.
+    if not profile.get('multi_day') or cand.get('recurring') in ('yes', 'possible') \
+            or (_show_minutes(listing) is not None and _show_minutes(cand) is not None):
         return False
-    la, lb = _show_minutes(listing), _show_minutes(cand)
-    return la is None or lb is None or _after_midnight(la) or _after_midnight(lb)
+    return _in_range(a, b, cand) or _in_range(b, a, listing)
 
 
 # ---------- batch decisions ----------
@@ -315,7 +316,7 @@ def _decide_venue(idxs, events, rows, profile, today):
     for i, ev in evs.items():
         if out[i]['reason'] != 'source_key':
             continue
-        block = [r for r in rows if in_block(ev, r)]
+        block = [r for r in rows if in_block(ev, r, profile)]
         ctx = {'profile': profile, 'batch_ignored': batch_ignored, 'pool': [r for r in block if not _rejected(r)]}
         for r in block:
             best_against[r['id']] = max(best_against.get(r['id'], -999), score(ev, r, ctx)[0])
@@ -328,7 +329,7 @@ def _decide_venue(idxs, events, rows, profile, today):
     for i, ev in evs.items():
         if out[i]['decision']:
             continue
-        block = [r for r in open_rows if in_block(ev, r)]
+        block = [r for r in open_rows if in_block(ev, r, profile)]
         # Rejected rows are candidates (so a rejection is remembered) but never count as
         # other events at the venue for the sole-event bonus or the sibling cap.
         ctx = {'profile': profile, 'batch_ignored': batch_ignored, 'pool': [r for r in block if not _rejected(r)]}
@@ -397,7 +398,7 @@ def _decide_venue(idxs, events, rows, profile, today):
         best = None
         for j in primaries:
             other = dict(evs[j], id=f'new:{j}', review_status='pending')
-            if not in_block(ev, other):
+            if not in_block(ev, other, profile):
                 continue
             total, parts = score(ev, other, {'profile': profile, 'batch_ignored': batch_ignored, 'pool': [other]})
             if best is None or total > best[0]:
@@ -424,7 +425,7 @@ def _decide_venue(idxs, events, rows, profile, today):
             rd = _date(r.get('start_date'))
             # Only a show still ahead (or today) can have been postponed; a past date dropping
             # off the page is expected (2026-11-09).
-            if rd is None or evd is None or abs((rd - evd).days) <= 1 or rd < today:
+            if rd is None or evd is None or rd == evd or rd < today:
                 continue
             if r.get('review_status') == 'rejected' or r.get('event_status') == 'canceled':
                 continue

@@ -58,16 +58,25 @@ CASES = [
     ('Same title, same time, different room',
      listing('Jane Doe', '2026-12-01', '20:00', location='Upstairs'),
      [row(1, 'Jane Doe', '2026-12-01', '20:00', location='Downstairs')], SINGLE, 'review', 1),
-    ('12:30am show dated a day apart',
+    # No day-apart matching (2026-11-30): a date read a day off goes to review as a postponement.
+    ('12:30am show whose date flips a day goes to review',
      listing('Jane Doe', '2026-12-02', '00:30'),
-     [row(1, 'Jane Doe', '2026-12-01', '00:30')], SINGLE, 'update', 1),
+     [row(1, 'Jane Doe', '2026-12-01', '00:30')], SINGLE, 'review', 1),
+    ('Untimed show read a day late goes to review',
+     listing('Jane Doe', '2026-12-02', ticket_url='https://t/1'),
+     [row(1, 'Jane Doe', '2026-12-01', ticket_url='https://t/1')], SINGLE, 'review', 1),
+    ('Untimed show read a day late onto another show\'s night goes to review against its own row',
+     listing('Jane Doe', '2026-12-02', ticket_url='https://t/1'),
+     [row(1, 'Jane Doe', '2026-12-01', ticket_url='https://t/1'),
+      row(2, 'John Roe', '2026-12-02', ticket_url='https://t/2')], SINGLE, 'review', 1),
+    ('Second day of a multi-day row matches it (NRG Monster Jam)',
+     listing('Monster Jam', '2027-02-07', ticket_url='https://t/mj'),
+     [row(1, 'Monster Jam', '2027-02-06', end_date='2027-02-07', ticket_url='https://t/mj')],
+     {'allows_multi_day': True}, 'update', 1),
     # Decisions made in the 2026-11-02 design review
     ('Time change at a single-show venue updates in place',
      listing('Jane Doe', '2026-12-01', '21:00'),
      [row(1, 'Jane Doe', '2026-12-01', '19:00')], SINGLE, 'update', 1),
-    ('Second night of a run is a new event, not a merge',
-     listing('Jane Doe', '2026-12-02', '20:00', ticket_url='https://t/run'),
-     [row(1, 'Jane Doe', '2026-12-01', '20:00', ticket_url='https://t/run')], SINGLE, 'insert', None),
     ('Source key with a new date reschedules',
      listing('Jane Doe', '2026-12-09', '20:00', ticket_url='https://t/123'),
      [row(1, 'Jane Doe', '2026-12-01', '20:00', ticket_url='https://t/123')], KEYED, 'reschedule', 1),
@@ -88,9 +97,6 @@ CASES = [
     ('Recurring series row is never a postponement target',
      listing('Sunday Showcase', '2026-12-08', '20:00'),
      [row(1, 'Sunday Showcase', '2026-12-01', '20:00', recurring='yes')], SINGLE, 'insert', None),
-    ('Friday and Saturday 11pm late shows stay separate (Riot, 2026-11 replay)',
-     listing('Saturday Night Standup Comedy Late Show!', '2026-11-14', '23:00'),
-     [row(1, 'Saturday Night Standup Comedy Late Show!', '2026-11-13', '23:00')], SINGLE, 'insert', None),
     ('Canceled row matched again is updated (reactivated)',
      listing('Jane Doe', '2026-12-01', '20:00'),
      [dict(row(1, 'Jane Doe', '2026-12-01', '20:00'), event_status='canceled')], SINGLE, 'update', 1),
@@ -251,6 +257,83 @@ def test_different_links_tip_an_exact_75_into_review():
 
 
 
+def test_untimed_run_keeps_every_night():
+    from datetime import date
+    # Improv, 2026-11-26: Carlos Mencia Jan 28-31, no times, one comic-page link.
+    u = 'https://improvtx.com/houston/comic/carlos+mencia/'
+    evs = [listing('Carlos Mencia', f'2027-01-{d}', ticket_url=u) for d in (28, 29, 30, 31)]
+    decisions, _, _, _ = em.decide_batch(evs, {V: []}, {'v': SINGLE}, today=date(2026, 11, 26))
+    assert [d['decision'] for d in decisions] == ['insert'] * 4, decisions
+    # Later runs: each night updates its own row (D'Elia Jan 8-10).
+    u = "https://improvtx.com/houston/comic/chris+d%27elia/"
+    rows = [row(i, "Chris D'Elia", f'2027-01-{d:02d}', ticket_url=u) for i, d in ((1, 8), (2, 9), (3, 10))]
+    evs = [listing("Chris D'Elia", f'2027-01-{d:02d}', ticket_url=u) for d in (8, 9, 10)]
+    decisions, _, _, _ = em.decide_batch(evs, {V: rows}, {'v': SINGLE}, today=date(2026, 11, 27))
+    assert [(d['decision'], d['target_id']) for d in decisions] == [('update', 1), ('update', 2), ('update', 3)], decisions
+
+
+def test_second_night_is_a_new_event_not_a_merge():
+    from datetime import date
+    # 2026-11-02 design review; with night 1 listed, night 2 is a second booking.
+    rows = [row(1, 'Jane Doe', '2026-12-01', '20:00', ticket_url='https://t/run')]
+    evs = [listing('Jane Doe', d, '20:00', ticket_url='https://t/run') for d in ('2026-12-01', '2026-12-02')]
+    decisions, _, _, _ = em.decide_batch(evs, {V: rows}, {'v': SINGLE}, today=date(2026, 11, 1))
+    assert [d['decision'] for d in decisions] == ['update', 'insert'], decisions
+    # Riot, 2026-11 replay: scraped Saturday, Friday's 11pm row is already past.
+    rows = [row(1, 'Saturday Night Standup Comedy Late Show!', '2026-11-13', '23:00')]
+    decisions, _, _, _ = em.decide_batch([listing('Saturday Night Standup Comedy Late Show!', '2026-11-14', '23:00')],
+                                         {V: rows}, {'v': SINGLE}, today=date(2026, 11, 14))
+    assert decisions[0]['decision'] == 'insert', decisions
+
+
+def test_two_night_run_both_kept():
+    from datetime import date
+    # 713 Music Hall: Blue October Dec 18 and 19, untimed.
+    rows = [row(1, 'Blue October: The Foiled 20th Anniversary Tour', '2026-12-18')]
+    evs = [listing('Blue October: The Foiled 20th Anniversary Tour', d) for d in ('2026-12-18', '2026-12-19')]
+    decisions, _, _, _ = em.decide_batch(evs, {V: rows}, {'v': SINGLE}, today=date(2026, 11, 27))
+    assert [d['decision'] for d in decisions] == ['update', 'insert'], decisions
+
+
+def test_both_days_of_a_multi_day_row_stay_on_it():
+    from datetime import date
+    rows = [row(1, 'Scales Expo', '2026-12-12', end_date='2026-12-13', ticket_url='https://t/se')]
+    evs = [listing('Scales Expo', d, ticket_url='https://t/se') for d in ('2026-12-12', '2026-12-13')]
+    decisions, claimed, best, _ = em.decide_batch(evs, {V: rows}, {'v': {'allows_multi_day': True}}, today=date(2026, 11, 27))
+    assert decisions[0]['decision'] == 'update' and decisions[1]['decision'] == 'batch_duplicate', decisions
+    assert all(d['target_id'] == 1 for d in decisions) and em.missing_rows(rows, claimed, best, set()) == []
+
+
+def test_stale_range_row_does_not_catch_other_nights():
+    from datetime import date
+    # Improv: July's range row (Jan 8-10) sits next to per-night rows; nights match their own date only.
+    u = "https://improvtx.com/houston/comic/chris+d%27elia/"
+    rows = [row(1, "Chris D'Elia", '2027-01-08', end_date='2027-01-10', ticket_url=u),
+            row(2, "Chris D'Elia", '2027-01-09', ticket_url=u)]
+    evs = [listing("Chris D'Elia", f'2027-01-{d:02d}', ticket_url=u) for d in (8, 9, 10)]
+    decisions, _, _, _ = em.decide_batch(evs, {V: rows}, {'v': SINGLE}, today=date(2026, 11, 27))
+    assert [(d['decision'], d['target_id']) for d in decisions] == [('update', 1), ('update', 2), ('insert', None)], decisions
+
+
+def test_timed_nights_never_share_a_range():
+    from datetime import date
+    # Smart Financial: ATG shows a one-night show as a two-day range.
+    rows = [row(1, 'Jane Doe', '2027-01-08', '19:30', end_date='2027-01-09', ticket_url='https://t/x')]
+    evs = [listing('Jane Doe', '2027-01-08', '19:30', end_date='2027-01-09', ticket_url='https://t/x'),
+           listing('Jane Doe', '2027-01-09', '19:30', end_date='2027-01-10', ticket_url='https://t/x')]
+    decisions, _, _, _ = em.decide_batch(evs, {V: rows}, {'v': {'allows_multi_day': True}}, today=date(2026, 11, 30))
+    assert [d['decision'] for d in decisions] == ['update', 'insert'], decisions
+
+
+def test_day_off_read_keeps_the_original_seen():
+    from datetime import date
+    rows = [row(1, 'Jane Doe', '2026-12-01', '00:30')]
+    decisions, claimed, best, _ = em.decide_batch([listing('Jane Doe', '2026-12-02', '00:30')], {V: rows},
+                                                  {'v': SINGLE}, today=date(2026, 11, 1))
+    targets = {d['target_id'] for d in decisions if d.get('reason') == 'possible_postponement'}
+    assert targets == {1} and em.missing_rows(rows, claimed, best, targets) == [], decisions
+
+
 def test_back_to_back_days_are_not_recurring():
     assert not em.looks_recurring(['2026-12-04', '2026-12-05'])
     assert not em.looks_recurring(['2026-03-04', '2026-03-05', '2026-03-06'])
@@ -265,7 +348,11 @@ if __name__ == '__main__':
               test_rejected_only_show_stays_rejected, test_live_copy_wins_over_rejected_copy,
               test_tie_updates_the_open_review_item, test_second_copy_is_skipped_not_passed_down,
               test_early_show_is_not_mistaken_for_a_copy, test_past_row_is_never_a_postponement_target,
-              test_different_links_tip_an_exact_75_into_review, test_back_to_back_days_are_not_recurring):
+              test_different_links_tip_an_exact_75_into_review, test_untimed_run_keeps_every_night,
+              test_second_night_is_a_new_event_not_a_merge,
+              test_two_night_run_both_kept, test_both_days_of_a_multi_day_row_stay_on_it,
+              test_stale_range_row_does_not_catch_other_nights, test_timed_nights_never_share_a_range,
+              test_day_off_read_keeps_the_original_seen, test_back_to_back_days_are_not_recurring):
         try:
             t()
             print('PASS', t.__name__)

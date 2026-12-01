@@ -106,6 +106,20 @@ def test_canceled_row_reactivates():
     assert get(c, rid)[4] == 'scheduled' and get(c, rid)[3] == 'pending', get(c, rid)
 
 
+def test_end_date_null_clears_absent_keeps():
+    for extra, want in (({'end_date': None, 'multi_day': False}, (None, 0)),      # single-day read
+                        ({'end_date': D1, 'multi_day': False}, (D1, 0)),          # same-day read
+                        ({}, (D2, 1)),                                            # field not asked for
+                        ({'end_date': D2, 'multi_day': True}, (D2, 1))):
+        conn, c = db()
+        rid = add(c, 'Jane Doe', D1, '20:00', link='https://t/1')
+        c.execute("UPDATE events SET end_date = ?, multi_day = 1 WHERE id = ?", (D2, rid))
+        decisions, _, _ = run(c, [dict(listing('Jane Doe', D1, '20:00', 'https://t/1'), **extra)])
+        assert decisions[0]['decision'] == 'update', decisions[0]
+        c.execute("SELECT end_date, multi_day FROM events WHERE id = ?", (rid,))
+        assert c.fetchone() == want, (extra, want)
+
+
 def test_cancellation_per_event_venue():
     """A scraper whose events carry their own venue names (Timely rooms) is checked per name;
     a room absent from the run is left alone."""
@@ -135,7 +149,7 @@ def test_cancellation_per_event_venue():
 
 if __name__ == '__main__':
     for t in (test_update_reschedule_insert, test_review_links_and_cancellation_two_misses, test_canceled_row_reactivates,
-              test_cancellation_per_event_venue):
+              test_cancellation_per_event_venue, test_end_date_null_clears_absent_keeps):
         try:
             t()
             print('PASS', t.__name__)

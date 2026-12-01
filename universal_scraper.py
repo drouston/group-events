@@ -2505,7 +2505,7 @@ def expand_multi_night_events(events):
 # Legacy cancellation result per venue_key, captured so shadow mode can compare against it.
 LAST_CANCEL_CHECK = {}
 
-MATCH_ROW_COLS = ('id', 'name', 'start_date', 'start_time', 'doors_time', 'location', 'ticket_url',
+MATCH_ROW_COLS = ('id', 'name', 'start_date', 'end_date', 'start_time', 'doors_time', 'location', 'ticket_url',
                   'event_url', 'review_status', 'event_status', 'recurring', 'duplicate_of_id', 'venue', 'source',
                   'cancel_flagged_at')
 
@@ -2750,9 +2750,9 @@ def _row_values(c, ph, row_id, fields):
 
 
 def _apply_update(c, ph, event, row_id, stats):
-    """Copy the listing's non-empty details onto an existing row. A canceled row comes back
-    as scheduled and pending review; a tentative one is cleared."""
-    fields = UPDATE_TEXT_FIELDS + ('sold_out', 'date_changed', 'event_status', 'cancel_flagged_at')
+    """Copy the listing's non-empty details onto an existing row; a null end_date also clears
+    the row's. A canceled row comes back as scheduled and pending review; a tentative one is cleared."""
+    fields = UPDATE_TEXT_FIELDS + ('multi_day', 'sold_out', 'date_changed', 'event_status', 'cancel_flagged_at')
     row = _row_values(c, ph, row_id, fields)
     if row is None:
         return
@@ -2761,6 +2761,12 @@ def _apply_update(c, ph, event, row_id, stats):
         v = event.get(f)
         if v not in (None, '') and str(v) != str(row[f] or ''):
             changes[f] = v
+    # A null is a single-day read; an absent field (scoring/minimal prompt tiers) says nothing.
+    if 'end_date' in event:
+        if not event['end_date'] and row['end_date']:
+            changes['end_date'] = None
+        if 'multi_day' in event and bool(event['multi_day']) != bool(row['multi_day']):
+            changes['multi_day'] = bool(event['multi_day'])
     if 'sold_out' in event and bool(event['sold_out']) != bool(row['sold_out']):
         changes['sold_out'] = bool(event['sold_out'])
     if event.get('date_changed') and not row['date_changed']:
