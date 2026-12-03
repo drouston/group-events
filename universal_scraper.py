@@ -1728,9 +1728,9 @@ FULL_FIELDS = """- name: Event name which may include music headliners, opening 
 - ticket_url: if external ticketing url link is present, otherwise null
 - event_url: if present, otherwise null
 - description: Brief description
+- event_type: Classify as one of: 'music', 'comedy', 'open_mic', 'happy_hour', 'performing_arts', 'arts', 'sports', 'civic', 'private_event', or 'other'. Use 'music' as default if unclear.
 - genre: Music genre/category if discernible
 - location: Specific room, stage, or area within the venue if mentioned (e.g. 'Main Stage', 'Upstairs', 'Lawn'), otherwise null
-- event_type: Classify as one of: 'music', 'comedy', 'open_mic', 'happy_hour', 'performing_arts', 'arts', 'sports', 'civic', 'private_event', or 'other'. Use 'music' as default if unclear.
 - sold_out: true if event is sold out, false otherwise
 - openers: Comma-separated list of opening acts if mentioned, otherwise null
 """
@@ -2444,6 +2444,22 @@ SOLD_OUT_TAG = re.compile(r'\s*[\(\[]\s*sold\s*-?\s*out\s*[\)\]]\s*', re.I)
 DATE_CHANGED_TAG = re.compile(r'\s*[\(\[]\s*(new\s+date|date\s+changed|rescheduled|postponed)\s*[\)\]]\s*', re.I)
 
 
+COMEDY_GENRE = re.compile(r'comed|stand[- ]?up', re.I)
+
+
+def normalize_comedy_genre(events):
+    """Comedy is a type, not a genre: clear it, and retype other/civic rows as comedy.
+    Music, open mic and performing arts keep their type; 'musical comedy' stays a genre."""
+    for event in events:
+        genre = event.get('genre') or ''
+        if not COMEDY_GENRE.search(genre) or 'music' in genre.lower():
+            continue
+        if event.get('event_type') in (None, 'other', 'civic'):
+            event['event_type'] = 'comedy'
+        event['genre'] = None
+    return events
+
+
 def clean_title_tags(events):
     """Strip sold-out and date-change tags from titles and set the matching flags."""
     for event in events:
@@ -2792,8 +2808,6 @@ def _apply_update(c, ph, event, row_id, stats):
 
 def _apply_insert(c, ph, event, auto_approve, duplicate_of_id, recurring, stats):
     event_type = event.get('event_type', 'music')
-    if not event.get('genre') and event_type == 'comedy':
-        event['genre'] = 'Comedy'
     cfg = VENUES.get(event.get('venue_key')) or {}
     approve = (auto_approve or cfg.get('auto_approve', False)) and duplicate_of_id is None \
         and 'long_range' not in event.get('flags', []) \
@@ -2892,7 +2906,7 @@ def save_to_database(events, mode='daily', auto_approve=False):
     auto_approve_map = {v['name']: v.get('auto_approve', False) for v in VENUES.values()}
     today = datetime.now().strftime('%Y-%m-%d')
 
-    events = expand_multi_night_events(clean_title_tags(events))
+    events = expand_multi_night_events(normalize_comedy_genre(clean_title_tags(events)))
 
     #Current behavior is to filter out past events before saving to DB, but consider revisiting before next year events become common on websites. LLM likely to be used to address.
     before = len(events)
@@ -3146,8 +3160,6 @@ def save_to_database(events, mode='daily', auto_approve=False):
             duplicate_of_id = None
             event_type = event.get('event_type', 'music')
             visible = event_type in ('music', 'comedy', 'performing_arts', 'arts', 'sports')
-            if not event.get('genre') and event_type == 'comedy':
-                event['genre'] = 'Comedy'
             dup_threshold = dup_threshold_map.get(event['venue'], 0.5)
             # Skip fuzzy-duplicate flagging entirely for events auto-approved for being a
             # non-visible type (e.g. ICS-fed civic meetings) — flagging exists to help a
