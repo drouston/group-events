@@ -3,6 +3,7 @@ import json
 import re
 import time
 import sqlite3
+import subprocess
 from collections import defaultdict
 from dateutil.utils import today
 from difflib import SequenceMatcher
@@ -967,6 +968,48 @@ def check_canceled_events(venue_key, scraped_events):
     print(f"  {canceled_count} events confirmed canceled, {reactivated_count} reactivated for {venue_name}")
     return canceled_count
 
+MAC_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{}.0.0.0 Safari/537.36'
+_chrome_major_cache = []
+
+
+def _chrome_major():
+    """Installed Chrome's major version, for the identity string. None if it can't be read."""
+    if not _chrome_major_cache:
+        found = None
+        for cmd in (['google-chrome', '--version'],
+                    ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '--version']):
+            try:
+                m = re.search(r'(\d+)\.', subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if m:
+                found = m.group(1)
+                break
+        _chrome_major_cache.append(found)
+    return _chrome_major_cache[0]
+
+
+def _present_as_mac(driver, major):
+    """Make the platform header and navigator.platform agree with the Mac identity string.
+    On Linux, Chrome reports Linux in both regardless of --user-agent."""
+    # Chrome's own brand list: a seeded "Not A Brand" entry in a seeded order.
+    seed = int(major)
+    chars = [' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_']
+    grease = {'brand': f'Not{chars[seed % 11]}A{chars[(seed + 1) % 11]}Brand',
+              'version': ['8', '99', '24'][seed % 3]}
+    order = [(0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)][seed % 6]
+    brands = [None] * 3
+    for slot, brand in zip(order, (grease, {'brand': 'Chromium', 'version': major},
+                                   {'brand': 'Google Chrome', 'version': major})):
+        brands[slot] = brand
+    driver.execute_cdp_cmd('Emulation.setUserAgentOverride', {
+        'userAgent': MAC_UA.format(major),
+        'platform': 'MacIntel',
+        'userAgentMetadata': {'brands': brands, 'platform': 'macOS', 'platformVersion': '15.5.0',
+                              'architecture': 'x86', 'bitness': '64', 'model': '', 'mobile': False},
+    })
+
+
 def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None, pagination_sentinel=None,
                 trim_duplicate_text=False, trim_hidden_text=False):
     """Scrape a page using Selenium. The trim flags are page_trim's steps (see trim_options)."""
@@ -977,7 +1020,9 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
     chrome_options.add_argument('--no-sandbox')
     chrome_options.add_argument('--disable-dev-shm-usage')
     chrome_options.add_argument('--disable-gpu')
-    chrome_options.add_argument('--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36')
+    major = _chrome_major()
+    chrome_options.add_argument('--user-agent=' + (MAC_UA.format(major) if major else
+                                'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'))
     if trim_hidden_text:
         chrome_options.add_argument(f'--window-size={page_trim.WINDOW_SIZE}')
 
@@ -986,6 +1031,8 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
     service = ChromeService(popen_kw={'start_new_session': True})
     driver = webdriver.Chrome(options=chrome_options, service=service)
     driver.set_page_load_timeout(PAGE_LOAD_TIMEOUT)
+    if major:
+        _present_as_mac(driver, major)
 
     try:
         try:
