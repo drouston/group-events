@@ -1,5 +1,7 @@
 # Group Events — Houston Music & Events App
 
+**Replies:** keep replies under 10 lines unless asked for detail.
+
 ## Project Overview
 A Houston-focused events aggregator that scrapes venue websites, uses LLM extraction, and presents events on a public calendar with an internal review dashboard.
 

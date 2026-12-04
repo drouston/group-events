@@ -969,6 +969,20 @@ def check_canceled_events(venue_key, scraped_events):
     print(f"  {canceled_count} events confirmed canceled, {reactivated_count} reactivated for {venue_name}")
     return canceled_count
 
+class BlockedPageError(Exception):
+    """The site served a bot check instead of its page; logged to scrape_stats.error."""
+
+
+def is_bot_challenge(html):
+    """The bot check this page is ('Cloudflare' or 'Vercel'), or None. Cloudflare's interstitial
+    sets _cf_chl_opt, which normal Cloudflare pages don't; Vercel's has a fixed title and link."""
+    if '_cf_chl_opt' in html:
+        return 'Cloudflare'
+    if 'Vercel Security Checkpoint' in html or 'vercel.link/security-checkpoint' in html:
+        return 'Vercel'
+    return None
+
+
 MAC_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{}.0.0.0 Safari/537.36'
 _chrome_major_cache = []
 
@@ -1077,7 +1091,10 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
             marked, width = driver.execute_script(page_trim.MARK_HIDDEN_JS)
             print(f"  [trim] {marked} hidden elements at width {width}")
         html = driver.page_source
-        
+        challenge = is_bot_challenge(html)
+        if challenge:
+            raise BlockedPageError(f"{challenge} challenge at {url}")
+
         if debug:
             filename = url.split('//')[-1].replace('/', '_') + '.html'
             with open(filename, 'w', encoding='utf-8') as f:
