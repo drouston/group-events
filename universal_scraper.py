@@ -112,6 +112,7 @@ VENUES = {
         "venue_url": "https://theheightstheater.com/",
         "city": "Houston",
         "state": "TX",
+        "auto_approve": True,  # eligible on venue health 2026-12-04
         "wait_time": 3,
         # Confirmed 2026-07-30: ticket_url is a numeric Prekindle event ID, unique per
         # occurrence (not a reused profile/template link) — safe to match on ticket_url alone
