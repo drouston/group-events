@@ -409,6 +409,8 @@ VENUES = {
         # signature (same name, wrong date), never a reused link across different shows.
         # Unified matching: link trust per field (key | evidence | ignore | drop).
         "link_trust": {"ticket_url": "key"},
+        # The full prompt left ticket_url blank on 54/125 events (prompt_lab 2026-12-05); scoring fills it on all.
+        "prompt_tier": "scoring",
         "dupe_use_start_date": False,
         # This venue runs multiple distinct showtimes nightly (Comedy Showcase 7/9/11pm, Joe
         # List 7PM/9PM) with near-identical titles — safe to treat a differing start_time as
