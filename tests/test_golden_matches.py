@@ -112,6 +112,13 @@ CASES = [
      listing('Jane Doe', '2026-12-01', ticket_url='https://t/new'),
      [row(1, 'Jane Doe', '2026-12-01', ticket_url='https://t/old'),
       row(2, 'John Roe', '2026-12-01', ticket_url='https://t/3')], KEYED, 'review', 1),
+    ('Link differing only by tracking parameters still matches (Toyota Hoopfest)',
+     listing("Texas Children's Hoopfest - Texas vs. Miami, Florida State vs. Texas A&M, UH vs. LSU", '2026-12-12',
+             event_url='https://t/houston-hoopfest'),
+     [row(1, 'Houston Hoopfest', '2026-12-12', ticket_url='https://t/houston-hoopfest?utm_campaign=unknown&utm_source=tc',
+          event_url='https://t/houston-hoopfest?utm_campaign=unknown&utm_source=tc'),
+      row(2, 'Houston Hoopfest', '2026-12-13', ticket_url='https://t/houston-hoopfest?utm_campaign=unknown&utm_source=tc',
+          event_url='https://t/houston-hoopfest?utm_campaign=unknown&utm_source=tc')], SINGLE, 'update', 1),
 ]
 
 

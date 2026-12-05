@@ -7,6 +7,7 @@ legacy save_to_database path did, and nothing here writes to events.
 import json
 import re
 from datetime import datetime, timedelta
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from rapidfuzz import fuzz, utils
 
@@ -39,7 +40,7 @@ def venue_profile(venue_config):
     trust = {f: 'evidence' for f in LINK_FIELDS}
     trust.update(cfg.get('link_trust', {}))
     site = re.match(r'(https?://[^/]+)', cfg.get('url') or '')
-    generic = {u.rstrip('/') for u in (cfg.get('url'), cfg.get('venue_url'), site.group(1) if site else None) if u}
+    generic = {match_link(u) for u in (cfg.get('url'), cfg.get('venue_url'), site.group(1) if site else None) if u}
     return {
         'link_trust': trust,
         'ignore_patterns': [re.compile(p) for p in cfg.get('link_ignore_patterns', [])],
@@ -56,6 +57,17 @@ def _link(record, field):
     return extracted.get(field) if extracted is not None else record.get(field)
 
 
+TRACKING_PARAM = re.compile(r'^(utm_.*|fbclid|gclid|aff|afflky)$', re.I)
+
+
+def match_link(url):
+    """A link as matching compares it: tracking parameters and trailing slashes removed.
+    Stored links keep them."""
+    parts = urlsplit(url)
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not TRACKING_PARAM.match(k)]
+    return urlunsplit(parts._replace(path=parts.path.rstrip('/'), query=urlencode(query))).rstrip('/')
+
+
 def usable_links(record, profile, levels=MATCHING_LEVELS, batch_ignored=()):
     """Link values from this record that matching may use, at the given trust levels."""
     out = set()
@@ -63,7 +75,7 @@ def usable_links(record, profile, levels=MATCHING_LEVELS, batch_ignored=()):
         value = _link(record, field)
         if not value or profile['link_trust'].get(field) not in levels:
             continue
-        value = value.rstrip('/')
+        value = match_link(value)
         if value in batch_ignored or value in profile['generic_links'] \
                 or any(p.search(value) for p in profile['ignore_patterns']):
             continue
@@ -260,9 +272,9 @@ def _anomalies(events, rows):
     for ev in events:
         for f in LINK_FIELDS:
             if _link(ev, f):
-                by_link.setdefault(_link(ev, f).rstrip('/'), set()).add(ev.get('start_date'))
-    recurring_links = {(_link(r, f) or '').rstrip('/') for r in rows for f in LINK_FIELDS
-                       if r.get('recurring') in ('yes', 'possible')}
+                by_link.setdefault(match_link(_link(ev, f)), set()).add(ev.get('start_date'))
+    recurring_links = {match_link(_link(r, f)) for r in rows for f in LINK_FIELDS
+                       if _link(r, f) and r.get('recurring') in ('yes', 'possible')}
     for link, dates in by_link.items():
         if len(dates) >= 3 and link not in recurring_links:
             found.append(f'link_many_dates:{len(dates)}')
