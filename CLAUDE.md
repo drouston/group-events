@@ -186,6 +186,12 @@ nine_pm             # 9PM Music Venue (9PM Presents)
 emmits_place        # Emmit's Place
 main_street_crossing # Main Street Crossing, Tomball (also lists a few off-site shows; reject in review)
 old_quarter         # Old Quarter Acoustic Cafe, Galveston (Prekindle)
+the_end             # The End (East End; FlikTix links; No Sleep Fest's Ticket Tailor shows there aren't listed)
+bohemeos            # Bohemeo's (Events Calendar iCal feed; the list page's text loses titles)
+discovery_green     # Discovery Green (month list; mostly non-show events, hidden by type)
+notsuoh             # Notsuoh (Squarespace; weekly series span months and are missed)
+cactus_music        # Cactus Music (record store in-stores; no event links)
+kojak_cafe          # Kojak Cafe (Squarespace; Cloudflare lets the browser through)
 
 # Austin
 emos_austin           # Emo's Austin
