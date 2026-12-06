@@ -119,14 +119,14 @@ VENUES = {
         # and treat a date difference as a correction rather than a new event. This is what
         # let 51 duplicate rows accumulate here undetected before the cleanup that day.
         # Unified matching: link trust per field (key | evidence | ignore | drop).
-        "link_trust": {"ticket_url": "key", "event_url": "ignore"},
+        "link_trust": {"ticket_url": "key", "event_url": "drop"},
         "dupe_use_start_date": False,
         # Added 2026-10-22: event_url is always just venue_url verbatim — Heights Theater has
         # no real per-event pages of its own, everything routes through Prekindle. Left
         # non-null, that generic shared value made detect_url_date_conflicts() flag nearly
         # every event here as a date-drift duplicate of whichever row had the lowest id —
         # same class of bug already fixed at HOB/Punch Line/Toyota Center, missed here.
-        "unreliable_urls": "event_url"
+        # Hence event_url: drop above.
     },
     "last_concert": {
         "name": "Last Concert Cafe",
@@ -198,8 +198,7 @@ VENUES = {
         # it forces dedup onto ticket_url (Ticketmaster, confirmed unique per event — no shared
         # ticket_url across >1 start_date found).
         # Unified matching: link trust per field (key | evidence | ignore | drop).
-        "link_trust": {"event_url": "ignore"},
-        "unreliable_urls": "event_url",
+        "link_trust": {"event_url": "drop"},
     },
     "smart_financial": {
         "name": "Smart Financial Centre",
@@ -361,12 +360,12 @@ VENUES = {
         # Added 2026-08-19: event_url is always the same generic /shows listing page (never
         # per-event) — same class of bug as Miller Outdoor Theatre's ticket_url, and it made
         # detect_url_date_conflicts() flag nearly every event here as a date-drift duplicate
-        # of whichever row had the lowest id. ticket_url is the reliable per-event field.
-        "unreliable_urls": "event_url",
+        # of whichever row had the lowest id. ticket_url is the reliable per-event field
+        # (event_url: drop, in link_trust below).
         # Confirmed 2026-08-19 via the dupe_use_start_date verification procedure (CLAUDE.md):
         # ticket_url is unique per occurrence, no case of a reused link across different shows.
         # Unified matching: link trust per field (key | evidence | ignore | drop).
-        "link_trust": {"ticket_url": "key", "event_url": "ignore"},
+        "link_trust": {"ticket_url": "key", "event_url": "drop"},
         "dupe_use_start_date": False,
         # Confirmed 2026-09-23: same headliner often runs an early + late set (or two different
         # headliners) on one night — same false-positive class as Secret Group (ce1dcdf).
@@ -492,8 +491,7 @@ VENUES = {
         # value made detect_url_date_conflicts() flag nearly every event on this venue as a
         # date-drift duplicate of whichever row had the lowest id.
         # Unified matching: link trust per field (key | evidence | ignore | drop).
-        "link_trust": {"ticket_url": "ignore"},
-        "unreliable_urls": "ticket_url",
+        "link_trust": {"ticket_url": "drop"},
     },
     "docs_jazz": {
         "name": "Doc's Jazz Club",
@@ -562,7 +560,7 @@ VENUES = {
         "state": "TX",
         "wait_time": 5,
         # Links are band pages (YouTube, Discogs), not per-show links.
-        "link_trust": {"ticket_url": "ignore", "event_url": "ignore"},
+        "link_trust": {"ticket_url": "drop", "event_url": "drop"},
     },
     "avant_garden": {
         "name": "AvantGarden",
@@ -611,6 +609,8 @@ VENUES = {
         "url": "https://mainstreetcrossing.com/buy-tickets/",
         "venue_url": "https://mainstreetcrossing.com/",
         # The page also sells a few shows at other venues (named in the title); reject those in review.
+        # Show names link to the artist's own site; Buy Tickets (ticket_url) is the venue's page.
+        "link_trust": {"event_url": "drop"},
         "city": "Tomball",
         "state": "TX",
         "wait_time": 5,
@@ -1701,6 +1701,8 @@ def scrape_google_ics(venue_config, mode='daily'):
             'price': None,
             'event_url': str(component.get('URL', '')) or None,
             'ticket_url': None,
+            # The calendar's last link fallback; a multi-venue feed has no one venue page.
+            'venue_url': (venue_config.get('venue_url') or venue_config.get('url')) if single_venue else None,
             'description': description,
             'genre': None,
             'event_type': event_type,
@@ -2425,21 +2427,11 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
         event['state'] = venue['state']
         if event.get('name'):
             event['name'] = strip_venue_reference(event['name'], venue['name'])
-        # Some venues' per-event links can't be trusted — force the untrustworthy one(s)
-        # to null so the calendar's fallback chain (ticket_url -> event_url -> venue_url)
-        # lands on the venue's generic events page instead of a wrong specific one.
-        # True nulls both, for venues where every event's link carries no reliable
-        # distinguishing signal at all (identical anchor text AND a shared/generic href).
-        # A field name ('ticket_url' or 'event_url') nulls only that one, for venues where
-        # just one field is the problem (e.g. Doc's Jazz Club's event_url — a generic
-        # vanity link sometimes misattributed to a neighboring event, sometimes a shared
-        # non-specific landing page — while ticket_url there is fine and worth keeping).
-        unreliable = venue.get('unreliable_urls')
-        if unreliable is True:
-            event['ticket_url'] = None
-            event['event_url'] = None
-        elif unreliable in ('ticket_url', 'event_url'):
-            event[unreliable] = None
+        # link_trust 'drop': this field never holds a per-show link here, so it isn't saved;
+        # the calendar falls back to the other link or the venue page.
+        for field, trust in venue.get('link_trust', {}).items():
+            if trust == 'drop':
+                event[field] = None
         # Toyota Center: NBA games have their own reliable, correctly-paired ticket link
         # directly in the main grid (tix.axs.com, confirmed unique per game) — only concerts
         # without one of those have to be cross-checked against the carousel, so this only
@@ -2521,7 +2513,7 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
     # Doc's Jazz Club's "christmas-at-docs-2026" campaign page landing in ticket_url for 19
     # different shows — the same root cause already fixed venue-wide for Miller Outdoor/Punch
     # Line/Heights Theater, but those venues' shared link was on EVERY event, not just a
-    # seasonal subset, so a blanket unreliable_urls would be too broad here.
+    # seasonal subset, so a venue-wide link_trust drop would be too broad here.
     for field in ('ticket_url', 'event_url'):
         names_by_url = defaultdict(set)
         for event in events:
@@ -3571,20 +3563,20 @@ def detect_url_date_conflicts(dry_run=False):
                  ORDER BY id ASC''')
     rows = c.fetchall()
 
-    # A field a venue's own config has marked unreliable_urls (a generic listing page, never
+    # A link field a venue's config marks link_trust 'drop' (a generic listing page, never
     # per-event — e.g. Punch Line's /shows, House of Blues' /shows) is never valid duplicate
     # evidence, even on legacy rows scraped before that flag was set (which never got
     # retroactively nulled). Without this, every event sharing that one non-unique value gets
     # cross-linked to whichever row has the lowest id, regardless of date or name — confirmed
     # responsible for the bulk of Punch Line's and House of Blues' possible_duplicate backlog.
-    unreliable_map = {v['name']: v.get('unreliable_urls') for v in VENUES.values()}
+    dropped = {v['name']: {f for f, t in v.get('link_trust', {}).items() if t == 'drop'} for v in VENUES.values()}
 
     groups = defaultdict(list)
     for event_id, name, venue, start_date, ticket_url, event_url, recurring in rows:
-        unreliable = unreliable_map.get(venue)
-        if ticket_url and unreliable not in (True, 'ticket_url'):
+        drop = dropped.get(venue, set())
+        if ticket_url and 'ticket_url' not in drop:
             groups[('ticket_url', venue, ticket_url)].append((event_id, name, start_date, recurring))
-        if event_url and unreliable not in (True, 'event_url'):
+        if event_url and 'event_url' not in drop:
             groups[('event_url', venue, event_url)].append((event_id, name, start_date, recurring))
 
     flagged = 0
