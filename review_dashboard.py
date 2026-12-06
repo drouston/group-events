@@ -27,7 +27,7 @@ DATABASE_URL = os.environ.get('DATABASE_URL')
 # "Houston" until a finer neighborhood-level breakdown is built. Unmatched hosts
 # (local dev, the *.up.railway.app default domain) show everything unfiltered.
 HOST_CITY_GROUPS = {
-    'houeventlist.com': ['Houston', 'The Woodlands', 'Sugar Land', 'Galveston'],
+    'houeventlist.com': ['Houston', 'The Woodlands', 'Sugar Land', 'Galveston', 'Humble', 'Tomball'],
     'atxeventlist.com': ['Austin'],
 }
 

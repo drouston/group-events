@@ -178,6 +178,14 @@ arena_theatre       # Arena Theatre (no visible listing text; the LLM reads date
 dosey_doe           # Dosey Doe - The Big Barn (The Woodlands)
 den_comedy          # The Den Comedy Club (inside Wolfsmiths; Squarespace ticket store)
 wolfsmiths          # Wolfsmiths (Google Calendar feed, ics_single_venue, 60 days out)
+under_the_volcano   # Under the Volcano (links are band pages, ignored for matching)
+avant_garden        # AvantGarden (Tendenci list view, 8 pages)
+green_oaks_tavern   # Green Oaks Tavern, Humble (Google Calendar feed)
+super_happy_fun_land # Super Happy Fun Land (Google Calendar feed, no times)
+nine_pm             # 9PM Music Venue (9PM Presents)
+emmits_place        # Emmit's Place
+main_street_crossing # Main Street Crossing, Tomball (also lists a few off-site shows; reject in review)
+old_quarter         # Old Quarter Acoustic Cafe, Galveston (Prekindle)
 
 # Austin
 emos_austin           # Emo's Austin
@@ -268,6 +276,9 @@ Two patterns to keep in mind when reviewing extraction output or designing norma
 - [ ] **No-op ties** (scoring, needs approval): a listing that ties two rows but has nothing new to write to its top row still opens a review item. Candidate: update the top row in place with no review. Example: Morat at Smart Financial (#11549/#11704, both approved, sibling cap 74/74). Rejected rows already don't count toward ties or the sibling cap (since 2026-11-06). Tracked in the Scoring Review Items doc.
 - [ ] Status migration contract step: after go-live, move reads to `review_status`/`event_status` and drop the legacy `status` column and its sync trigger.
 - [ ] Remaining `possible_duplicate` backlog (12 rows after the 2026-11-24 triage: Austin, City Hall and Dosey Doe private events) — triage with the scorer once it's live rather than by hand.
+- [ ] **Image extraction for flyer-only venues** (added 2026-12-05). Some venues post their lineup only as a monthly calendar image, so the page text has no events. Candidate: fetch the current month's flyer and have Haiku read it (vision). Open points: picking the right image (Mo's rotates several in a carousel; Katie's filename carries the month), and flyers give no start times. Waiting on it:
+  - Mo's Place (Katy) — `https://mosplacekaty.com/monthly-calendar/`, December flyer has ~31 nights (country acts Wed-Sat, karaoke).
+  - Katie's Bar (Bacliff) — `https://katiesbar.live`, homepage "December-2026-Katies-Bar-Line-Up" image.
 - [ ] Doc's Jazz Club runs 7:00 and 9:30 shows on many nights; extraction only captures one per night.
 - [ ] **Review scraping for optimization** (added 2026-11-02). A full Houston onboard dry run (34 venues, 1,326 events) took ~67 min, about twice the estimate. Slowest: Riot Comedy 645s (page is 114k chars, over the 100k input cap, so later events are cut off before extraction; split twice), House of Blues 367s and Toyota Center 352s, Secret Group 500s, Dosey Doe ~480s (one LLM split each), Smart Financial 169s (multiple category pages). Candidates: HTML trimming before the LLM for heavy pages, dropping low-value output fields (description, per-field confidence) to stay under the output cap, and per-venue run timing in `scrape_stats`. Also found: Last Concert's `/calendar/` URL now 404s (0 events).
   - **Pages with two overlapping event listings** (added 2026-11-10): per-venue section setting that keeps only the complete listing (or drops the repeat) before the LLM. Unified matching already skips in-scrape copies, but can't fix a skipped section (Dan Electro's: cards end Nov 28, a calendar below holds later dates; runs read 33 vs 41-45 events, so later shows get false tentative flags), fields mixed across sections (Toyota Center carousel links), or doubled page size (Riot desktop + mobile layouts, 114k chars). Toyota may still need its own parser.

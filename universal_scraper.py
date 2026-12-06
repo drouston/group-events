@@ -554,6 +554,83 @@ VENUES = {
         "city": "Houston",
         "state": "TX",
     },
+    "under_the_volcano": {
+        "name": "Under the Volcano",
+        "url": "https://www.underthevolcanohouston.com/live-music/",
+        "venue_url": "https://www.underthevolcanohouston.com/",
+        "city": "Houston",
+        "state": "TX",
+        "wait_time": 5,
+        # Links are band pages (YouTube, Discogs), not per-show links.
+        "link_trust": {"ticket_url": "ignore", "event_url": "ignore"},
+    },
+    "avant_garden": {
+        "name": "AvantGarden",
+        "aliases": ["Avant Garden"],
+        # List view; the month view truncates names.
+        "url": "https://www.avantgardenhouston.com/events/search/",
+        "venue_url": "https://www.avantgardenhouston.com/",
+        "city": "Houston",
+        "state": "TX",
+        "wait_time": 5,
+        "paginated": True,
+        "next_page_selector": 'a[aria-label="Next"]',
+        "max_pages": 8,
+    },
+    "green_oaks_tavern": {
+        "name": "Green Oaks Tavern",
+        # The calendar page is only an embedded Google Calendar; read its public feed.
+        "ical_url": "https://calendar.google.com/calendar/ical/greenoakstavern%40gmail.com/public/basic.ics",
+        "ics_single_venue": True,
+        "days_out": 60,
+        "url": "https://greenoakstavern.com/calendar/",
+        "venue_url": "https://greenoakstavern.com/",
+        "city": "Humble",
+        "state": "TX",
+    },
+    "super_happy_fun_land": {
+        "name": "Super Happy Fun Land",
+        # The site's calendar is only an embedded Google Calendar; read its public feed.
+        "ical_url": "https://calendar.google.com/calendar/ical/a1ob6eg4vrp1tgvqbbbsq225q4%40group.calendar.google.com/public/basic.ics",
+        "ics_single_venue": True,
+        "days_out": 60,
+        "url": "https://superhappyfunland.com/",
+        "city": "Houston",
+        "state": "TX",
+    },
+    "emmits_place": {
+        "name": "Emmit's Place",
+        "url": "https://emmitsplace.com/event-calendar-for-emmits-place/",
+        "venue_url": "https://emmitsplace.com/",
+        "city": "Houston",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "main_street_crossing": {
+        "name": "Main Street Crossing",
+        "url": "https://mainstreetcrossing.com/buy-tickets/",
+        "venue_url": "https://mainstreetcrossing.com/",
+        # The page also sells a few shows at other venues (named in the title); reject those in review.
+        "city": "Tomball",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "old_quarter": {
+        "name": "Old Quarter Acoustic Cafe",
+        "url": "https://www.prekindle.com/events/oldquarteracousticcafe",
+        "venue_url": "http://www.oldquarteracousticcafe.com",
+        "city": "Galveston",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "nine_pm": {
+        "name": "9PM Music Venue",
+        "aliases": ["9PM Presents"],
+        "url": "https://www.9pmpresents.com",
+        "city": "Houston",
+        "state": "TX",
+        "wait_time": 5,
+    },
     # --- Austin venues (onboarding in progress) ---
     "antones_austin": {
         "name": "Antone's Nightclub",
