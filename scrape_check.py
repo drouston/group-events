@@ -1,0 +1,314 @@
+"""Daily scrape check: data changes, venue issues and run status since the last report.
+
+    python3 scrape_check.py                # markdown report, last 24 hours
+    python3 scrape_check.py --hours 72     # a longer window
+    python3 scrape_check.py --json         # the same findings as JSON
+    python3 scrape_check.py --write        # also store today's venue health (needed for color changes)
+
+Read-only apart from --write, which only writes venue_health_log.
+"""
+import argparse
+import json
+import statistics
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+
+import review_dashboard as rd
+from universal_scraper import VENUES, LOCAL_GROUP
+
+# A run job is missed when its newest run started longer ago than this.
+RUN_JOBS = {
+    # name: (match(mode, grp, source), hours allowed since the last run)
+    'Railway daily': (lambda m, g, s: m == 'daily' and not g and s != 'manual', 36),
+    'Railway afternoon': (lambda m, g, s: g == 'afternoon', 30),
+    'Railway weekly': (lambda m, g, s: m == 'weekly' and not g and s != 'manual', 8 * 24),
+    'Local (Mac)': (lambda m, g, s: g == LOCAL_GROUP, 30),
+}
+# A run still waiting or running after this long was cut short (delay is up to 12h).
+STUCK_HOURS = 15
+# Short read: below this share of the venue's 30-day median, when the median is at least MIN_MEDIAN.
+SHORT_SHARE = 0.5
+MIN_MEDIAN = 6
+# Rows whose date has moved this many times.
+DATE_MOVES_FLAG = 2
+
+LOCAL_VENUES = {v['name'] for v in VENUES.values() if v.get('schedule_group') == LOCAL_GROUP}
+
+
+def q(c, sql, args=()):
+    c.execute(sql, args)
+    return c.fetchall()
+
+
+def table_exists(c, name):
+    return q(c, "SELECT to_regclass(%s)", (name,))[0][0] is not None
+
+
+def check_runs(c, since):
+    out = {'runs': [], 'stuck': [], 'missed': [], 'note': None}
+    if not table_exists(c, 'scrape_runs'):
+        out['note'] = 'no run records yet (scrape_runs starts with the next deployed run)'
+        return out
+    now = datetime.now(timezone.utc)
+    rows = q(c, '''SELECT run_id, source, mode, grp, venue, queued_at, started_at, ended_at, status, venues_planned,
+                          venues_scraped, venues_skipped, venues_errored, events_read, error
+                   FROM scrape_runs ORDER BY queued_at''')
+    for r in rows:
+        (run_id, source, mode, grp, venue, queued, started, ended, status, planned,
+         scraped, skipped, errored, events, error) = r
+        if queued >= since or (ended and ended >= since):
+            out['runs'].append(dict(
+                run=run_id, source=source, mode=mode, group=grp, venue=venue, status=status,
+                queued=queued.isoformat(timespec='minutes'),
+                started=started.isoformat(timespec='minutes') if started else None,
+                minutes=round((ended - started).total_seconds() / 60, 1) if started and ended else None,
+                planned=planned, scraped=scraped, skipped_unchanged=skipped, errored=errored,
+                events=events, error=error))
+        if status in ('waiting', 'running') and now - queued > timedelta(hours=STUCK_HOURS):
+            out['stuck'].append(dict(run=run_id, source=source, mode=mode, group=grp, status=status,
+                                     queued=queued.isoformat(timespec='minutes')))
+    for job, (match, hours) in RUN_JOBS.items():
+        last = max((r[6] or r[5] for r in rows if match(r[2], r[3], r[1])), default=None)
+        if last is None or now - last > timedelta(hours=hours):
+            out['missed'].append(dict(job=job, last_run=last.isoformat(timespec='minutes') if last else None))
+    return out
+
+
+def check_venues(c, since_date, write):
+    out = {'health_changes': [], 'blocked': [], 'errors': [], 'llm_unreadable': [], 'llm_cut_off': [],
+           'short_reads': [], 'short_pages': [], 'unstable': [], 'not_run': []}
+    stat_cols = [r[0] for r in q(c, "SELECT column_name FROM information_schema.columns WHERE table_name='scrape_stats'")]
+    has_new = 'events_read' in stat_cols
+    extra = ', page_chars, skipped_unchanged, llm_unparsed' if has_new else ', NULL, NULL, 0'
+    rows = q(c, f'''SELECT scrape_date, venue, scrape_mode, total_scraped, error, COALESCE(splits, 0),
+                           COALESCE(unstable_reads, 0), COALESCE(llm_truncations, 0){extra}
+                    FROM scrape_stats WHERE scrape_mode != 'leak_monitor' AND scrape_date >= %s ORDER BY id''',
+             ((datetime.fromisoformat(since_date) - timedelta(days=30)).date().isoformat(),))
+    history = defaultdict(list)
+    pages = defaultdict(list)
+    for date, venue, mode, total, error, splits, unstable, cut, chars, skipped, unparsed in rows:
+        recent = date >= since_date
+        local = ' (local venue)' if venue in LOCAL_VENUES else ''
+        if recent:
+            if error:
+                blocked = 'BlockedPageError' in error or 'challenge' in error
+                (out['blocked'] if blocked else out['errors']).append(
+                    dict(venue=venue + local, date=date, mode=mode, error=error[:200]))
+            if unparsed:
+                out['llm_unreadable'].append(dict(venue=venue, date=date, responses=unparsed))
+            if cut:
+                out['llm_cut_off'].append(dict(venue=venue, date=date, responses=cut))
+            if unstable:
+                out['unstable'].append(dict(venue=venue, date=date, skipped_cancellation_checks=unstable))
+        if error or skipped:
+            continue
+        if recent:
+            base = [n for n in history[venue] if n > 0]
+            if skipped is False and len(base) >= 3:
+                med = statistics.median(base)
+                if med >= MIN_MEDIAN and (total or 0) < med * SHORT_SHARE:
+                    out['short_reads'].append(dict(venue=venue, date=date, events=total or 0, usual=med))
+            pbase = pages[venue]
+            if chars and len(pbase) >= 3:
+                med = statistics.median(pbase)
+                if chars < med * SHORT_SHARE:
+                    out['short_pages'].append(dict(venue=venue, date=date, chars=chars, usual=int(med)))
+        history[venue].append(total or 0)
+        if chars:
+            pages[venue].append(chars)
+
+    data = rd.venue_health_data()
+    today = datetime.now(rd.CENTRAL).date().isoformat()
+    configured = {v['name'] for v in VENUES.values()}
+    for v in data['venues']:
+        if v['venue'] in configured and (v.get('days_since') is None or v['days_since'] > 2):
+            out['not_run'].append(dict(venue=v['venue'], last_run=v.get('last_scraped_label')))
+    if not table_exists(c, 'venue_health_log'):
+        if write:
+            c.execute('''CREATE TABLE venue_health_log (snap_date TEXT, venue TEXT, health TEXT, reasons TEXT,
+                         PRIMARY KEY (snap_date, venue))''')
+        else:
+            out['health_note'] = 'no health history yet (run with --write daily)'
+            return out
+    prev = dict(q(c, '''SELECT venue, health FROM venue_health_log
+                        WHERE snap_date = (SELECT MAX(snap_date) FROM venue_health_log WHERE snap_date < %s)''', (today,)))
+    for v in data['venues']:
+        before = prev.get(v['venue'])
+        if before and before != v['health']:
+            out['health_changes'].append(dict(venue=v['venue'], was=before, now=v['health'],
+                                              reasons=v.get('health_reasons', [])))
+        if write:
+            c.execute('''INSERT INTO venue_health_log (snap_date, venue, health, reasons) VALUES (%s, %s, %s, %s)
+                         ON CONFLICT (snap_date, venue) DO UPDATE SET health = EXCLUDED.health, reasons = EXCLUDED.reasons''',
+                      (today, v['venue'], v['health'], json.dumps(v.get('health_reasons', []))))
+    return out
+
+
+def check_data(c, since_naive):
+    """since_naive: ISO text, compared against the text timestamps in events and event_changes."""
+    out = {}
+    today = datetime.now(rd.CENTRAL).date().isoformat()
+    out['new_by_venue'] = dict(Counter(r[0] for r in q(c, '''SELECT venue FROM events
+        WHERE created_at >= %s AND duplicate_of_id IS NULL''', (since_naive,))))
+    out['auto_approved'] = dict(Counter(r[0] for r in q(c, '''SELECT venue FROM events
+        WHERE created_at >= %s AND review_status = 'approved' AND approved_at IS NULL''', (since_naive,))))
+    out['review_items'] = [dict(id=i, venue=v, name=n, date=d, linked_to=l) for i, v, n, d, l in q(c, '''
+        SELECT id, venue, name, start_date, duplicate_of_id FROM events
+        WHERE created_at >= %s AND duplicate_of_id IS NOT NULL AND review_status = 'pending' ORDER BY venue, start_date''',
+        (since_naive,))]
+    out['tentative_day_of'] = [dict(id=i, venue=v, name=n) for i, v, n in q(c, '''
+        SELECT id, venue, name FROM events WHERE start_date = %s AND cancel_flagged_at IS NOT NULL
+        AND review_status IN ('pending', 'approved')''', (today,))]
+    out['tentative_total'] = q(c, '''SELECT COUNT(*) FROM events WHERE cancel_flagged_at IS NOT NULL
+        AND start_date >= %s AND review_status IN ('pending', 'approved')''', (today,))[0][0]
+    pending = q(c, '''SELECT COUNT(*), MIN(created_at), COUNT(*) FILTER (WHERE start_date < %s)
+                      FROM events WHERE review_status = 'pending' ''', (today,))[0]
+    out['backlog'] = dict(pending=pending[0], oldest=(pending[1] or '')[:10], past_dated=pending[2])
+    out['waiting_on_you'] = dict(
+        long_range=q(c, '''SELECT COUNT(*) FROM events WHERE review_status = 'pending' AND flags LIKE '%%long_range%%' ''')[0][0],
+        possible_recurring=q(c, '''SELECT COUNT(*) FROM events WHERE recurring = 'possible'
+                                   AND review_status IN ('pending', 'approved') AND start_date >= %s''', (today,))[0][0])
+    out['leak_increases'] = [dict(venue=v, was=a, now=b) for v, a, b in q(c, '''
+        WITH s AS (SELECT venue, leak_pairs, scrape_date,
+                          DENSE_RANK() OVER (ORDER BY scrape_date DESC) AS rk FROM scrape_stats WHERE scrape_mode = 'leak_monitor')
+        SELECT n.venue, COALESCE(o.leak_pairs, 0), n.leak_pairs FROM s n LEFT JOIN s o ON o.venue = n.venue AND o.rk = 2
+        WHERE n.rk = 1 AND n.leak_pairs > COALESCE(o.leak_pairs, 0)''')]
+
+    if not table_exists(c, 'event_changes'):
+        out['changes_note'] = 'no change log yet (event_changes starts with the next deployed run)'
+        return out
+    utc_since = datetime.utcnow() - (datetime.now() - datetime.fromisoformat(since_naive))
+    changes = q(c, '''SELECT ch.event_id, ch.venue, ch.field, ch.old_value, ch.new_value, e.name, e.start_date,
+                             COALESCE(e.date_change_count, 0)
+                      FROM event_changes ch LEFT JOIN events e ON e.id = ch.event_id
+                      WHERE ch.logged_at >= %s ORDER BY ch.id''', (utc_since.isoformat(),))
+    out['tentative_new'], out['tentative_cleared'], out['canceled'], out['came_back'] = [], [], [], []
+    out['date_moves'], updates = [], defaultdict(Counter)
+    for eid, venue, field, old, new, name, date, moves in changes:
+        item = dict(id=eid, venue=venue, name=name, date=date)
+        if field == 'tentative':
+            (out['tentative_new'] if new == 'flagged' else out['tentative_cleared']).append(item)
+        elif field == 'event_status':
+            (out['canceled'] if new == 'canceled' else out['came_back']).append(item)
+        elif field == 'start_date':
+            out['date_moves'].append(dict(item, old=old, new=new, moves=moves))
+        else:
+            updates[venue][field] += 1
+    out['updates_by_venue'] = {v: dict(f) for v, f in sorted(updates.items())}
+    out['unstable_dates'] = [dict(id=i, venue=v, name=n, date=d, moves=m, prev=p) for i, v, n, d, m, p in q(c, '''
+        SELECT id, venue, name, start_date, date_change_count, prev_start_date FROM events
+        WHERE date_change_count >= %s AND start_date >= %s AND review_status IN ('pending', 'approved')
+        ORDER BY date_change_count DESC''', (DATE_MOVES_FLAG, today))]
+    return out
+
+
+def render(report):
+    L = []
+    runs, venues, data = report['runs'], report['venues'], report['data']
+    L.append(f"# Scrape check, {report['generated']} (last {report['hours']}h)")
+
+    L.append('\n## Runs')
+    if runs.get('note'):
+        L.append(f"- {runs['note']}")
+    for r in runs['runs']:
+        name = r['group'] or r['venue'] or r['mode']
+        L.append(f"- {r['source']} {r['mode']}/{name}: {r['status']}, started {r['started'] or '—'}, "
+                 f"{r['minutes'] or '—'} min; {r['scraped'] or 0} scraped, {r['skipped_unchanged'] or 0} unchanged, "
+                 f"{r['errored'] or 0} errors of {r['planned'] or 0}; {r['events'] or 0} events"
+                 + (f"; error: {r['error']}" if r['error'] else ''))
+    for r in runs['stuck']:
+        L.append(f"- **Cut short:** {r['source']} {r['mode']}/{r['group'] or '-'} still '{r['status']}' since {r['queued']}")
+    for m in runs['missed']:
+        L.append(f"- **Missed:** {m['job']} (last run {m['last_run'] or 'never recorded'})")
+
+    L.append('\n## Venue issues')
+    for h in venues['health_changes']:
+        L.append(f"- {h['venue']}: {h['was']} → **{h['now']}** ({', '.join(h['reasons']) or 'clear'})")
+    if venues.get('health_note'):
+        L.append(f"- {venues['health_note']}")
+    for key, label in (('blocked', 'Blocked'), ('errors', 'Error')):
+        grouped = defaultdict(list)
+        for e in venues[key]:
+            grouped[(e['venue'], e['error'].split(' at http')[0])].append(f"{e['date'][5:]} {e['mode']}")
+        for (venue, err), runs in grouped.items():
+            L.append(f"- **{label}:** {venue}: {err} ({', '.join(runs)})")
+    for e in venues['llm_unreadable']:
+        L.append(f"- **LLM output unreadable:** {e['venue']} {e['date']} ({e['responses']} response(s))")
+    for e in venues['llm_cut_off']:
+        L.append(f"- **LLM output cut off:** {e['venue']} {e['date']} ({e['responses']})")
+    for e in venues['short_reads']:
+        L.append(f"- **Short read:** {e['venue']} {e['date']}: {e['events']} events, usually {e['usual']:g}")
+    for e in venues['short_pages']:
+        L.append(f"- **Short page:** {e['venue']} {e['date']}: {e['chars']} chars, usually {e['usual']}")
+    for e in venues['unstable']:
+        L.append(f"- **Cancellation check skipped (too many missing):** {e['venue']} {e['date']}")
+    if venues['not_run']:
+        L.append("- **No recent successful run:** " + ', '.join(f"{v['venue']} ({v['last_run']})" for v in venues['not_run']))
+
+    L.append('\n## Data review')
+    new = data['new_by_venue']
+    L.append(f"- New events: {sum(new.values())}" + (f" ({', '.join(f'{v} {n}' for v, n in sorted(new.items(), key=lambda x: -x[1]))})" if new else ''))
+    if data['auto_approved']:
+        L.append(f"- Auto-approved: {sum(data['auto_approved'].values())} ({', '.join(f'{v} {n}' for v, n in data['auto_approved'].items())})")
+    b = data['backlog']
+    L.append(f"- Review queue: {b['pending']} pending, oldest {b['oldest']}, {b['past_dated']} already past")
+    w = data['waiting_on_you']
+    if w['long_range'] or w['possible_recurring']:
+        L.append(f"- Waiting on you: {w['long_range']} long-range, {w['possible_recurring']} possible recurring")
+    if data['review_items']:
+        L.append(f"- **Duplicates / review copies ({len(data['review_items'])}):**")
+        L += [f"  - #{r['id']} {r['venue']} {r['date']} '{r['name']}' → #{r['linked_to']}" for r in data['review_items']]
+    for x in data['leak_increases']:
+        L.append(f"- Leak pairs up: {x['venue']} {x['was']} → {x['now']}")
+    if data.get('changes_note'):
+        L.append(f"- {data['changes_note']}")
+    else:
+        for key, label in (('tentative_new', 'Flagged tentative'), ('canceled', 'Canceled'),
+                           ('came_back', 'Canceled, then back')):
+            if data[key]:
+                L.append(f"- **{label} ({len(data[key])}):**")
+                L += [f"  - #{r['id']} {r['venue']} {r['date']} '{r['name']}'" for r in data[key]]
+        if data['tentative_cleared']:
+            L.append(f"- Tentative cleared: {len(data['tentative_cleared'])}")
+        if data['updates_by_venue']:
+            L.append("- Updated in place: " + '; '.join(
+                f"{v} ({', '.join(f'{f} {n}' for f, n in fs.items())})" for v, fs in data['updates_by_venue'].items()))
+        if data['date_moves']:
+            L.append(f"- **Date updated in place ({len(data['date_moves'])}):**")
+            L += [f"  - #{r['id']} {r['venue']} '{r['name']}' {r['old']} → {r['new']}"
+                  + (f" (moved {r['moves']}x)" if r['moves'] >= DATE_MOVES_FLAG else '') for r in data['date_moves']]
+        if data['unstable_dates']:
+            L.append(f"- **Dates moved {DATE_MOVES_FLAG}+ times (upcoming, {len(data['unstable_dates'])}):** " + ', '.join(
+                f"#{r['id']} {r['venue']} {r['moves']}x" for r in data['unstable_dates'][:15]))
+    tentative = f"{data['tentative_total']} tentative upcoming"
+    if data['tentative_day_of']:
+        L.append(f"- **Tentative on the day of the show:** " + ', '.join(
+            f"#{r['id']} {r['venue']} '{r['name']}'" for r in data['tentative_day_of']) + f" ({tentative})")
+    else:
+        L.append(f"- {tentative.capitalize()}")
+    return '\n'.join(L)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--hours', type=int, default=24)
+    ap.add_argument('--json', action='store_true')
+    ap.add_argument('--write', action='store_true', help="store today's venue health in venue_health_log")
+    args = ap.parse_args()
+
+    since = datetime.now(timezone.utc) - timedelta(hours=args.hours)
+    since_naive = (datetime.now() - timedelta(hours=args.hours)).isoformat()
+    since_date = (datetime.now(rd.CENTRAL) - timedelta(hours=args.hours)).date().isoformat()
+    conn = rd.get_db_connection()
+    c = conn.cursor()
+    report = dict(generated=datetime.now(rd.CENTRAL).strftime('%Y-%m-%d %H:%M %Z'), hours=args.hours,
+                  runs=check_runs(c, since), venues=check_venues(c, since_date, args.write),
+                  data=check_data(c, since_naive))
+    if args.write:
+        conn.commit()
+    conn.close()
+    print(json.dumps(report, indent=2, default=str) if args.json else render(report))
+
+
+if __name__ == '__main__':
+    main()

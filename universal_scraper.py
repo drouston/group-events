@@ -286,7 +286,8 @@ VENUES = {
         "state": "TX",
         "wait_time": 5,
         "scroll_count": 3,
-        "seetickets": True
+        "seetickets": True,
+        "schedule_group": "local",  # Cloudflare blocks Railway; scraped from a Mac (see LOCAL_GROUP)
     },
     "toyota_center": {
         "name": "Toyota Center",
@@ -440,6 +441,7 @@ VENUES = {
     "scout_bar": {
         "auto_approve": True,  # eligible on venue health 2026-11-17
         "name": "Scout Bar",
+        "schedule_group": "local",  # Cloudflare blocks Railway; scraped from a Mac (see LOCAL_GROUP)
         "url": "https://scoutbar.com/calendar/",
         "city": "Houston",
         "state": "TX",
@@ -1236,6 +1238,7 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
         page_text = html_to_text(html, url, drop_hidden=trim_hidden_text, dedupe=trim_duplicate_text)
 
         print(f"Extracted {len(page_text)} characters")
+        VENUE_RUN['page_chars'] = VENUE_RUN.get('page_chars', 0) + len(page_text)
         print(f"HTML length: {len(html)} characters")  # Show raw HTML size
 
         return page_text, html  # Return both
@@ -1914,6 +1917,10 @@ SPLIT_COUNTS = {}
 UNSTABLE_READS = {}
 # LLM extraction calls, tokens and cut-off responses per venue name in this run.
 LLM_STATS = {}
+# This run, for scrape_runs and scrape_stats. source: the Railway service, SCRAPE_SOURCE, or 'manual'.
+RUN = {'id': None, 'source': os.environ.get('RAILWAY_SERVICE_NAME') or os.environ.get('SCRAPE_SOURCE') or 'manual'}
+# The venue being scraped: page characters fetched and whether an unchanged page skipped the LLM.
+VENUE_RUN = {}
 
 # Extraction prompt tiers, set per venue with "prompt_tier" (default full). Output is sensitive to
 # the exact prompt text, down to whitespace (Arena, 2026-11-18): re-test with prompt_lab.py after edits.
@@ -1953,8 +1960,9 @@ def _record_llm(venue_name, n_events):
     call = dict(LAST_LLM_CALL)
     if not call:
         return
-    st = LLM_STATS.setdefault(venue_name, {'calls': 0, 'input_tokens': 0, 'output_tokens': 0, 'truncated': 0})
+    st = LLM_STATS.setdefault(venue_name, {'calls': 0, 'input_tokens': 0, 'output_tokens': 0, 'truncated': 0, 'unparsed': 0})
     st['calls'] += 1
+    st['unparsed'] += n_events is None
     st['input_tokens'] += call['input_tokens']
     st['output_tokens'] += call['output_tokens']
     cut = call['finish'] in ('length', 'max_tokens')
@@ -2435,6 +2443,7 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
     stored_hash = get_stored_hash(venue_key)
     if mode != 'onboard' and content_hash == stored_hash:
         print(f"  ↷ No changes detected, skipping LLM")
+        VENUE_RUN['skipped_unchanged'] = True
         return [], 0
     print(f"  ✓ Content changed, processing with LLM")
 
@@ -2589,6 +2598,11 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
 
     return events, canceled_count
 
+# Venues the Railway daily runs skip: only `--group local`, run from a home Mac, reaches them.
+# The Railway weekly still tries them, to show whether they're still blocked.
+LOCAL_GROUP = 'local'
+
+
 def scrape_all_venues(mode='daily', llm=DEFAULT_LLM, auto_approve=False, group=None, dry_run=False):
     """Scrape all venues, save, and log stats per venue.
 
@@ -2597,7 +2611,7 @@ def scrape_all_venues(mode='daily', llm=DEFAULT_LLM, auto_approve=False, group=N
     without a separate cron service per venue. Adding/moving a venue between
     schedules is then just a config edit, not new infra.
     """
-    venue_keys = VENUES.keys()
+    venue_keys = [k for k, v in VENUES.items() if mode == 'weekly' or v.get('schedule_group') != LOCAL_GROUP]
     if group:
         venue_keys = [k for k, v in VENUES.items() if v.get('schedule_group') == group]
         if not venue_keys:
@@ -2607,12 +2621,16 @@ def scrape_all_venues(mode='daily', llm=DEFAULT_LLM, auto_approve=False, group=N
             return []
 
     all_events = []
+    RUN['planned'] = len(venue_keys)
     for venue_key in venue_keys:
+        VENUE_RUN.clear()
+        VENUE_RUN['started'] = time.time()
         try:
             events, canceled_count = scrape_venue(venue_key, mode=mode, llm=llm, dry_run=dry_run)
             for e in events or []:
                 e.setdefault('venue_key', venue_key)
             all_events.extend(events)
+            VENUE_RUN['events_read'] = len(events or [])
             if events is not None and not dry_run:
                 stats = save_to_database(events, mode=mode, auto_approve=auto_approve)
                 log_scrape_stats(VENUES[venue_key]['name'], mode, stats, canceled_count + (stats or {}).get('canceled', 0))
@@ -2958,6 +2976,7 @@ def _apply_update(c, ph, event, row_id, stats):
     """Copy the listing's non-empty details onto an existing row; a null end_date also clears
     the row's. A canceled row comes back as scheduled and pending review; a tentative one is cleared."""
     fields = UPDATE_TEXT_FIELDS + ('multi_day', 'sold_out', 'date_changed', 'event_status', 'cancel_flagged_at')
+    # start_date is in UPDATE_TEXT_FIELDS; its old value goes to prev_start_date.
     row = _row_values(c, ph, row_id, fields)
     if row is None:
         return
@@ -2982,8 +3001,17 @@ def _apply_update(c, ph, event, row_id, stats):
         changes['cancel_flagged_at'] = None
     if not changes:
         return
-    c.execute(f"UPDATE events SET {', '.join(f'{k} = {ph}' for k in changes)} WHERE id = {ph}",
-              list(changes.values()) + [row_id])
+    sets = [f'{k} = {ph}' for k in changes]
+    if 'start_date' in changes:
+        # Counts date moves per row; a row whose date keeps moving is an unstable read.
+        sets += ['date_change_count = COALESCE(date_change_count, 0) + 1', f'prev_start_date = {ph}']
+    c.execute(f"UPDATE events SET {', '.join(sets)} WHERE id = {ph}",
+              list(changes.values()) + ([row['start_date']] if 'start_date' in changes else []) + [row_id])
+    for f, v in changes.items():
+        if f not in ('description', 'cancel_flagged_at', 'review_status'):
+            log_change(c, ph, row_id, event.get('venue'), f, row.get(f), v)
+    if row['cancel_flagged_at']:
+        log_change(c, ph, row_id, event.get('venue'), 'tentative', 'flagged', 'cleared')
     stats['updated'] += 1
     if 'name' in changes:
         stats['content_changes'] += 1
@@ -2993,6 +3021,14 @@ def _apply_update(c, ph, event, row_id, stats):
         stats['link_changes'] += 1
     label = f"{event.get('name')}"
     print(f"  ↻ Updated #{row_id} ({', '.join(k for k in changes if k not in ('cancel_flagged_at',))}): {label}")
+
+
+def log_change(c, ph, event_id, venue, field, old, new):
+    """One row per field a scrape changed, for the scrape check."""
+    c.execute(f"INSERT INTO event_changes (logged_at, run_id, event_id, venue, field, old_value, new_value) "
+              f"VALUES ({ph}, {ph}, {ph}, {ph}, {ph}, {ph}, {ph})",
+              (datetime.utcnow().isoformat(), RUN['id'], event_id, venue, field,
+               None if old is None else str(old)[:500], None if new is None else str(new)[:500]))
 
 
 def _apply_insert(c, ph, event, auto_approve, duplicate_of_id, recurring, stats):
@@ -3067,6 +3103,7 @@ def cancel_unified(c, ph, events, shadow):
         for r in active:
             if r['id'] not in missing and r.get('cancel_flagged_at'):
                 c.execute(f"UPDATE events SET cancel_flagged_at = NULL WHERE id = {ph}", (r['id'],))
+                log_change(c, ph, r['id'], venue, 'tentative', 'flagged', 'cleared')
                 print(f"  ↺ No longer missing, clearing flag: {r['name']}")
         cap = max(3, int(len(active) * 0.3))
         if len(missing) > cap:
@@ -3080,10 +3117,12 @@ def cancel_unified(c, ph, events, shadow):
                 continue
             if r.get('cancel_flagged_at'):
                 c.execute(f"UPDATE events SET event_status = 'canceled', cancel_flagged_at = NULL WHERE id = {ph}", (r['id'],))
+                log_change(c, ph, r['id'], venue, 'event_status', r['event_status'], 'canceled')
                 canceled += 1
                 print(f"  ⚠ Confirmed canceled (missing 2 scrapes in a row): {r['name']} on {r['start_date']}")
             else:
                 c.execute(f"UPDATE events SET cancel_flagged_at = {ph} WHERE id = {ph}", (now, r['id']))
+                log_change(c, ph, r['id'], venue, 'tentative', None, 'flagged')
                 print(f"  ⚑ Flagged as cancellation candidate: {r['name']} on {r['start_date']}")
     return canceled
 
@@ -3120,6 +3159,10 @@ def save_to_database(events, mode='daily', auto_approve=False):
     c.execute("ALTER TABLE events ADD COLUMN IF NOT EXISTS flags TEXT")
     # Which scraper produced the row; for tracking aggregator-sourced venues, never read by matching.
     c.execute("ALTER TABLE events ADD COLUMN IF NOT EXISTS source TEXT")
+    c.execute("ALTER TABLE events ADD COLUMN IF NOT EXISTS date_change_count INTEGER DEFAULT 0")
+    c.execute("ALTER TABLE events ADD COLUMN IF NOT EXISTS prev_start_date TEXT")
+    c.execute('''CREATE TABLE IF NOT EXISTS event_changes (id SERIAL PRIMARY KEY, logged_at TEXT, run_id TEXT,
+                 event_id INTEGER, venue TEXT, field TEXT, old_value TEXT, new_value TEXT)''')
 
     legacy_outcomes = [None] * len(events)
     shadow = shadow_decide(c, events)
@@ -3458,9 +3501,15 @@ def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None):
     c.execute('''ALTER TABLE scrape_stats ADD COLUMN IF NOT EXISTS splits INTEGER DEFAULT 0''')
     c.execute('''ALTER TABLE scrape_stats ADD COLUMN IF NOT EXISTS error TEXT''')
     c.execute('''ALTER TABLE scrape_stats ADD COLUMN IF NOT EXISTS unstable_reads INTEGER DEFAULT 0''')
-    for col in ('llm_calls', 'llm_input_tokens', 'llm_output_tokens', 'llm_truncations'):
+    for col in ('llm_calls', 'llm_input_tokens', 'llm_output_tokens', 'llm_truncations', 'llm_unparsed'):
         c.execute(f'''ALTER TABLE scrape_stats ADD COLUMN IF NOT EXISTS {col} INTEGER DEFAULT 0''')
+    for col, kind in (('run_id', 'TEXT'), ('run_source', 'TEXT'), ('duration_s', 'REAL'), ('events_read', 'INTEGER'),
+                      ('page_chars', 'INTEGER'), ('skipped_unchanged', 'BOOLEAN DEFAULT FALSE')):
+        c.execute(f"ALTER TABLE scrape_stats ADD COLUMN IF NOT EXISTS {col} {kind}")
     llm = LLM_STATS.pop(venue_name, {})
+    started = VENUE_RUN.get('started')
+    _run_count(error=bool(error), skipped=VENUE_RUN.get('skipped_unchanged', False),
+               events=VENUE_RUN.get('events_read', 0))
 
     # Get current totals
     c.execute(f'''SELECT
@@ -3474,8 +3523,9 @@ def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None):
         (scrape_date, venue, total_scraped, total_approved, total_rejected,
          new_events, canceled_events, total_pending, scrape_mode, updated_events, date_corrections,
          content_changes, splits, error, link_changes, unstable_reads,
-         llm_calls, llm_input_tokens, llm_output_tokens, llm_truncations)
-        VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})''',
+         llm_calls, llm_input_tokens, llm_output_tokens, llm_truncations, llm_unparsed,
+         run_id, run_source, duration_s, events_read, page_chars, skipped_unchanged)
+        VALUES ({', '.join([ph] * 27)})''',
         (today, venue_name,
          stats.get('inserted', 0) + stats.get('skipped', 0),
          row[0], row[2],
@@ -3491,7 +3541,61 @@ def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None):
          stats.get('link_changes', 0),
          UNSTABLE_READS.pop(venue_name, 0),
          llm.get('calls', 0), llm.get('input_tokens', 0), llm.get('output_tokens', 0),
-         llm.get('truncated', 0)))
+         llm.get('truncated', 0), llm.get('unparsed', 0),
+         RUN['id'], RUN['source'], round(time.time() - started, 1) if started else None,
+         VENUE_RUN.get('events_read'), VENUE_RUN.get('page_chars'), VENUE_RUN.get('skipped_unchanged', False)))
+    conn.commit()
+    conn.close()
+
+
+def _run_count(error=False, skipped=False, events=0):
+    """Tally one venue into this run's totals."""
+    if not RUN['id']:
+        return
+    key = 'errored' if error else 'skipped' if skipped else 'scraped'
+    RUN[key] = RUN.get(key, 0) + 1
+    RUN['events'] = RUN.get('events', 0) + (events or 0)
+
+
+def start_run(mode, group, venue=None):
+    """Record a run in scrape_runs before its random delay. A row left 'waiting' or 'running'
+    was cut short (a deploy restart or a crash)."""
+    import uuid
+    if not DATABASE_URL:
+        return
+    RUN['id'] = uuid.uuid4().hex[:12]
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute('''CREATE TABLE IF NOT EXISTS scrape_runs (
+        run_id TEXT PRIMARY KEY, source TEXT, mode TEXT, grp TEXT, venue TEXT,
+        queued_at TIMESTAMPTZ, started_at TIMESTAMPTZ, ended_at TIMESTAMPTZ, status TEXT,
+        venues_planned INTEGER, venues_scraped INTEGER, venues_skipped INTEGER,
+        venues_errored INTEGER, events_read INTEGER, error TEXT)''')
+    c.execute("INSERT INTO scrape_runs (run_id, source, mode, grp, venue, queued_at, status) "
+              "VALUES (%s, %s, %s, %s, %s, NOW(), 'waiting')", (RUN['id'], RUN['source'], mode, group, venue))
+    conn.commit()
+    conn.close()
+
+
+def mark_running():
+    if not RUN['id']:
+        return
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("UPDATE scrape_runs SET started_at = NOW(), status = 'running' WHERE run_id = %s", (RUN['id'],))
+    conn.commit()
+    conn.close()
+
+
+def end_run(error=None):
+    if not RUN['id']:
+        return
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute('''UPDATE scrape_runs SET ended_at = NOW(), status = %s, venues_planned = %s, venues_scraped = %s,
+                 venues_skipped = %s, venues_errored = %s, events_read = %s, error = %s WHERE run_id = %s''',
+              ('failed' if error else 'ok', RUN.get('planned'), RUN.get('scraped', 0), RUN.get('skipped', 0),
+               RUN.get('errored', 0), RUN.get('events', 0), error[:1000] if error else None, RUN['id']))
     conn.commit()
     conn.close()
 
@@ -3783,6 +3887,8 @@ if __name__ == "__main__":
     # main daily/weekly 6am runs. Skipped for dry-run and onboard — both are interactive,
     # need-it-now runs (checking extraction output, bringing a new venue online) where a
     # multi-hour wait defeats the point. SKIP_DELAY bypasses it for any other manual run.
+    if not args.dry_run:
+        start_run(args.mode, args.group, args.venue)
     if not os.environ.get('SKIP_DELAY') and not args.dry_run and args.mode != 'onboard':
         import random
         delay_max = 3 * 60 * 60 if args.group == 'afternoon' else 12 * 60 * 60
@@ -3792,47 +3898,58 @@ if __name__ == "__main__":
 
     print(f"=== Houston Music Events Scraper [{args.mode} mode] ===\n")
 
-    # Weekly maintenance sweep: archive past events, and flag duplicates that only
-    # per-venue scrape logic can't catch — same-date fuzzy-name collisions
-    # (detect_existing_duplicates) and same-link-different-date collisions
-    # (detect_url_date_conflicts), the latter added after the Heights Theater date-drift
-    # cleanup on 2026-07-30.
-    if args.mode == 'weekly':
-        archive_past_events(buffer_days=1)
-        try:
-            leak_report(write=True)
-        except Exception as e:
-            print(f"  ⚠ Leak monitor failed: {e}")
-        if MATCH_ENGINE != 'unified':
-            print(f"\n=== Weekly duplicate sweep ===")
-            detect_existing_duplicates(dry_run=False)
-            detect_url_date_conflicts(dry_run=False)
+    if not args.dry_run:
+        mark_running()
+    try:
+        # Weekly maintenance sweep: archive past events, and flag duplicates that only
+        # per-venue scrape logic can't catch — same-date fuzzy-name collisions
+        # (detect_existing_duplicates) and same-link-different-date collisions
+        # (detect_url_date_conflicts), the latter added after the Heights Theater date-drift
+        # cleanup on 2026-07-30.
+        # Once per week: the Railway weekly run, not a group's weekly run or a dry run.
+        if args.mode == 'weekly' and not args.group and not args.dry_run:
+            archive_past_events(buffer_days=1)
+            try:
+                leak_report(write=True)
+            except Exception as e:
+                print(f"  ⚠ Leak monitor failed: {e}")
+            if MATCH_ENGINE != 'unified':
+                print(f"\n=== Weekly duplicate sweep ===")
+                detect_existing_duplicates(dry_run=False)
+                detect_url_date_conflicts(dry_run=False)
 
-    if args.venue:
-        if args.venue not in VENUES:
-            print(f"✗ Unknown venue key: {args.venue}")
-            print(f"  Available: {', '.join(VENUES.keys())}")
+        if args.venue:
+            if args.venue not in VENUES:
+                print(f"✗ Unknown venue key: {args.venue}")
+                print(f"  Available: {', '.join(VENUES.keys())}")
+            else:
+                RUN['planned'] = 1
+                VENUE_RUN['started'] = time.time()
+                events, canceled_count = scrape_venue(args.venue, mode=args.mode, llm=args.llm, dry_run=args.dry_run)
+                VENUE_RUN['events_read'] = len(events or [])
+                if args.dry_run:
+                    print(f"\n{'='*60}")
+                    print(f"DRY RUN — {len(events)} events extracted, not saved")
+                    for e in events:
+                        ticket = e.get('ticket_url') or e.get('event_url') or '—'
+                        print(f"  {e.get('start_date')} | {e.get('end_date')} |{e.get('start_time')} | {e.get('venue')} | {e.get('name')} | {ticket}")
+                    print(f"{'='*60}")
+                else:
+                    for e in events:
+                        e.setdefault('venue_key', args.venue)
+                    stats = save_to_database(events, mode=args.mode, auto_approve=args.auto_approve)
+                    log_scrape_stats(VENUES[args.venue]['name'], args.mode, stats, canceled_count + (stats or {}).get('canceled', 0))
         else:
-            events, canceled_count = scrape_venue(args.venue, mode=args.mode, llm=args.llm, dry_run=args.dry_run)
+            all_events = scrape_all_venues(mode=args.mode, llm=args.llm, auto_approve=args.auto_approve, group=args.group,
+                                           dry_run=args.dry_run)
             if args.dry_run:
                 print(f"\n{'='*60}")
-                print(f"DRY RUN — {len(events)} events extracted, not saved")
-                for e in events:
-                    ticket = e.get('ticket_url') or e.get('event_url') or '—'
-                    print(f"  {e.get('start_date')} | {e.get('end_date')} |{e.get('start_time')} | {e.get('venue')} | {e.get('name')} | {ticket}")
+                print(f"DRY RUN — {len(all_events)} events extracted, not saved")
+                for e in all_events:
+                    print(f"  {e.get('start_date')} | {e.get('start_time')} | {e.get('venue')} | {e.get('location')} | {e.get('name')}")
                 print(f"{'='*60}")
-            else:
-                for e in events:
-                    e.setdefault('venue_key', args.venue)
-                stats = save_to_database(events, mode=args.mode, auto_approve=args.auto_approve)
-                log_scrape_stats(VENUES[args.venue]['name'], args.mode, stats, canceled_count + (stats or {}).get('canceled', 0))
-    else:
-        all_events = scrape_all_venues(mode=args.mode, llm=args.llm, auto_approve=args.auto_approve, group=args.group,
-                                       dry_run=args.dry_run)
-        if args.dry_run:
-            print(f"\n{'='*60}")
-            print(f"DRY RUN — {len(all_events)} events extracted, not saved")
-            for e in all_events:
-                print(f"  {e.get('start_date')} | {e.get('start_time')} | {e.get('venue')} | {e.get('location')} | {e.get('name')}")
-            print(f"{'='*60}")
+    except BaseException as e:
+        end_run(error=f"{type(e).__name__}: {e}")
+        raise
+    end_run()
     print(f"✓ Scrape complete")

@@ -222,6 +222,10 @@ See [VENUES.md](VENUES.md) for platform/config detail and capture-quality notes 
 - **Weekly cron:** `tini -- python universal_scraper.py --mode weekly` — runs every Monday at 6am UTC
 - Cron start commands begin with `tini --` (2026-11-12): without an init process Python is PID 1, orphaned Chrome processes are never reaped, and from about the 50th Chrome launch every session fails ("failed to start a thread", "session not created"). A Railway start command replaces the Dockerfile ENTRYPOINT, so tini must stay in the start command. `scrape_page` also kills each Chrome's process group and logs `[procs] N processes, M zombies` per fetch.
 
+- **Local (Mac) run:** venues tagged `"schedule_group": "local"` (Warehouse Live, Scout Bar; Cloudflare blocks Railway's IP) are skipped by the Railway daily runs and scraped by a launchd job (`~/Library/LaunchAgents/com.houeventlist.local-scrape.plist`, 9am) running `~/bin/group-events-local.sh` from a clone at `~/group-events-local` (pulls `origin/main` first; weekly mode on Mondays). The Railway weekly still tries them, to show whether they're still blocked.
+- **Run tracking (2026-12-07):** each non-dry run writes a `scrape_runs` row (`waiting` before the random delay, then `running`, then `ok`/`failed`; a row left `waiting`/`running` was cut short). `scrape_stats` rows carry `run_id`, `run_source`, `duration_s`, `events_read`, `page_chars`, `skipped_unchanged`, `llm_unparsed`. Unified writes log each changed field to `event_changes` (including tentative flags, cancellations), and `events.date_change_count`/`prev_start_date` count date moves per row.
+- **Scrape check:** `python3 scrape_check.py [--hours N] [--json] [--write]` reports runs (missed, cut short), venue issues (health color changes, blocked, errors, unreadable/cut-off LLM output, short reads and pages) and data changes (review copies, tentative, cancellations, updates and date moves in place, backlog). `--write` stores the day's health in `venue_health_log`, which color changes are measured against.
+
 **Environment variables needed:**
 - `DATABASE_URL` — Railway PostgreSQL public connection string
 - `OPENAI_API_KEY`

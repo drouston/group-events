@@ -26,7 +26,9 @@ def db():
                  genre TEXT, confidence TEXT, status TEXT, review_status TEXT, event_status TEXT, created_at TEXT,
                  event_type TEXT, visible BOOLEAN, sold_out BOOLEAN DEFAULT 0, date_changed BOOLEAN DEFAULT 0,
                  openers TEXT, duplicate_of_id INTEGER, flags TEXT, source TEXT, recurring TEXT,
-                 cancel_flagged_at TEXT)''')
+                 cancel_flagged_at TEXT, date_change_count INTEGER DEFAULT 0, prev_start_date TEXT)''')
+    c.execute('''CREATE TABLE event_changes (id INTEGER PRIMARY KEY AUTOINCREMENT, logged_at TEXT, run_id TEXT,
+                 event_id INTEGER, venue TEXT, field TEXT, old_value TEXT, new_value TEXT)''')
     return conn, c
 
 

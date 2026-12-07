@@ -1130,6 +1130,11 @@ def venue_health():
         return '<pre>' + traceback.format_exc() + '</pre>', 500
 
 def _venue_health_inner():
+    return render_template('venue_health.html', **venue_health_data())
+
+
+def venue_health_data():
+    """Per-venue health rows plus the page's weekly tables and totals (also read by scrape_check.py)."""
     conn = get_db_connection()
     c = conn.cursor()
     today = datetime.now(CENTRAL).date().isoformat()
@@ -1360,14 +1365,22 @@ def _venue_health_inner():
         # Theater date-drift bug early (51 duplicate rows accumulated over ~6 weeks before
         # anyone noticed) — a venue whose already-saved events keep needing their date
         # fixed is a sign its extraction is unstable, not that shows keep genuinely moving.
-        if d['canceled_30d'] >= 5 or date_corrections_30d >= 10 or d['errors_7d'] >= 2 or (d['upcoming'] == 0 and (days_since is None or days_since > 3)):
-            health = 'red'
-        elif d['canceled_30d'] >= 2 or d['pending'] >= 10 or date_corrections_30d >= 3 or d['errors_7d'] >= 1 or (days_since is not None and days_since > 2):
-            health = 'yellow'
-        else:
-            health = 'green'
+        no_upcoming = d['upcoming'] == 0 and (days_since is None or days_since > 3)
+        red = [label for label, hit in (
+            (f"{d['canceled_30d']} canceled in 30d", d['canceled_30d'] >= 5),
+            (f"{date_corrections_30d} date fixes in 30d", date_corrections_30d >= 10),
+            (f"{d['errors_7d']} errors in 7d", d['errors_7d'] >= 2),
+            ('no upcoming events, no recent run', no_upcoming)) if hit]
+        yellow = [label for label, hit in (
+            (f"{d['canceled_30d']} canceled in 30d", 2 <= d['canceled_30d'] < 5),
+            (f"{d['pending']} pending", d['pending'] >= 10),
+            (f"{date_corrections_30d} date fixes in 30d", 3 <= date_corrections_30d < 10),
+            (f"{d['errors_7d']} error in 7d", d['errors_7d'] == 1),
+            (f"last run {days_since}d ago", days_since is not None and days_since > 2)) if hit]
+        health = 'red' if red else 'yellow' if yellow else 'green'
 
         d['health'] = health
+        d['health_reasons'] = red + yellow
         d['last_scraped_label'] = last_scraped_label
         d['days_since'] = days_since
 
@@ -1418,12 +1431,7 @@ def _venue_health_inner():
         'auto_approve_eligible': sum(1 for v in venues if v['auto_approve_status'] == 'eligible'),
     }
 
-    return render_template('venue_health.html',
-        venues=venues,
-        weekly_new=weekly_new_rows,
-        weekly_canceled=weekly_cancel_rows,
-        totals=totals,
-    )
+    return dict(venues=venues, weekly_new=weekly_new_rows, weekly_canceled=weekly_cancel_rows, totals=totals)
 
 @app.route('/health')
 def health():
