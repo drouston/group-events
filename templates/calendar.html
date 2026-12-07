@@ -685,7 +685,8 @@
             noEvents.style.display = 'none';
 
             if (flatten) {
-                const sorted = [...events].sort((a, b) => a.start_date < b.start_date ? -1 : 1);
+                // Keeps the server's order (by date, then time, untimed last).
+                const sorted = [...events].sort((a, b) => a.start_date.localeCompare(b.start_date));
 
                 const totalPages = Math.ceil(sorted.length / ROWS_PER_PAGE);
                 currentPage = Math.min(currentPage, totalPages - 1);

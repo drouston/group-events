@@ -587,7 +587,8 @@ def calendar():
     if allowed_cities:
         query += f" AND city IN ({', '.join([ph] * len(allowed_cities))})"
         params.extend(allowed_cities)
-    query += ' ORDER BY start_date ASC'
+    # By time within each day; untimed events last.
+    query += " ORDER BY start_date ASC, CASE WHEN COALESCE(start_time, '') = '' THEN 1 ELSE 0 END, start_time, name"
 
     c.execute(query, params)
     events = []
