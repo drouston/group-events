@@ -4,8 +4,10 @@
     python3 scrape_check.py --hours 72     # a longer window
     python3 scrape_check.py --json         # the same findings as JSON
     python3 scrape_check.py --write        # also store today's venue health (needed for color changes)
+    python3 scrape_check.py --save         # --write, plus store the report in scrape_reports for the dashboard
 
-Read-only apart from --write, which only writes venue_health_log.
+Read-only apart from --write (venue_health_log) and --save (also scrape_reports). Every non-dry scrape run
+calls save_today() when it ends, so the dashboard's Reports page always has the day's latest.
 """
 import argparse
 import json
@@ -79,7 +81,9 @@ def check_venues(c, since_date, write):
            'short_reads': [], 'short_pages': [], 'unstable': [], 'not_run': []}
     stat_cols = [r[0] for r in q(c, "SELECT column_name FROM information_schema.columns WHERE table_name='scrape_stats'")]
     has_new = 'events_read' in stat_cols
-    extra = ', page_chars, skipped_unchanged, llm_unparsed' if has_new else ', NULL, NULL, 0'
+    # Rows from before run tracking have skipped_unchanged backfilled as FALSE; treat them as unknown.
+    extra = (", page_chars, CASE WHEN run_id IS NULL THEN NULL ELSE skipped_unchanged END, llm_unparsed"
+             if has_new else ', NULL, NULL, 0')
     rows = q(c, f'''SELECT scrape_date, venue, scrape_mode, total_scraped, error, COALESCE(splits, 0),
                            COALESCE(unstable_reads, 0), COALESCE(llm_truncations, 0){extra}
                     FROM scrape_stats WHERE scrape_mode != 'leak_monitor' AND scrape_date >= %s ORDER BY id''',
@@ -177,7 +181,7 @@ def check_data(c, since_naive):
     if not table_exists(c, 'event_changes'):
         out['changes_note'] = 'no change log yet (event_changes starts with the next deployed run)'
         return out
-    utc_since = datetime.utcnow() - (datetime.now() - datetime.fromisoformat(since_naive))
+    utc_since = datetime.now(timezone.utc).replace(tzinfo=None) - (datetime.now() - datetime.fromisoformat(since_naive))
     changes = q(c, '''SELECT ch.event_id, ch.venue, ch.field, ch.old_value, ch.new_value, e.name, e.start_date,
                              COALESCE(e.date_change_count, 0)
                       FROM event_changes ch LEFT JOIN events e ON e.id = ch.event_id
@@ -289,22 +293,72 @@ def render(report):
     return '\n'.join(L)
 
 
+def build(c, hours=24, write=False):
+    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    since_naive = (datetime.now() - timedelta(hours=hours)).isoformat()
+    since_date = (datetime.now(rd.CENTRAL) - timedelta(hours=hours)).date().isoformat()
+    return dict(generated=datetime.now(rd.CENTRAL).strftime('%Y-%m-%d %H:%M %Z'), hours=hours,
+                runs=check_runs(c, since), venues=check_venues(c, since_date, write),
+                data=check_data(c, since_naive))
+
+
+def summary(report):
+    """One line for the Reports list."""
+    v, d, r = report['venues'], report['data'], report['runs']
+    parts = [f"{len(r['runs'])} runs"]
+    if r['missed'] or r['stuck']:
+        parts.append(f"{len(r['missed']) + len(r['stuck'])} run problems")
+    blocked = {e['venue'] for e in v['blocked']}
+    if blocked:
+        parts.append(f"{len(blocked)} blocked")
+    errors = {e['venue'] for e in v['errors']}
+    if errors:
+        parts.append(f"{len(errors)} errors")
+    if v['health_changes']:
+        parts.append(f"{len(v['health_changes'])} health changes")
+    parts.append(f"{sum(d['new_by_venue'].values())} new")
+    parts.append(f"{len(d['review_items'])} review copies")
+    parts.append(f"{len(d.get('tentative_new', []))} tentative")
+    parts.append(f"{len(d.get('canceled', []))} canceled")
+    return ', '.join(parts)
+
+
+def save(c, report):
+    c.execute('''CREATE TABLE IF NOT EXISTS scrape_reports (report_date TEXT PRIMARY KEY, generated_at TIMESTAMPTZ,
+                 hours INTEGER, summary TEXT, markdown TEXT, data TEXT)''')
+    c.execute('''INSERT INTO scrape_reports (report_date, generated_at, hours, summary, markdown, data)
+                 VALUES (%s, NOW(), %s, %s, %s, %s)
+                 ON CONFLICT (report_date) DO UPDATE SET generated_at = NOW(), hours = EXCLUDED.hours,
+                 summary = EXCLUDED.summary, markdown = EXCLUDED.markdown, data = EXCLUDED.data''',
+              (datetime.now(rd.CENTRAL).date().isoformat(), report['hours'], summary(report), render(report),
+               json.dumps(report, default=str)))
+
+
+def save_today(hours=24):
+    """Rebuild and store today's report, plus today's health snapshot. Called at the end of each scrape run."""
+    conn = rd.get_db_connection()
+    try:
+        c = conn.cursor()
+        save(c, build(c, hours, write=True))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--hours', type=int, default=24)
     ap.add_argument('--json', action='store_true')
     ap.add_argument('--write', action='store_true', help="store today's venue health in venue_health_log")
+    ap.add_argument('--save', action='store_true', help='--write, and store the report for the dashboard')
     args = ap.parse_args()
 
-    since = datetime.now(timezone.utc) - timedelta(hours=args.hours)
-    since_naive = (datetime.now() - timedelta(hours=args.hours)).isoformat()
-    since_date = (datetime.now(rd.CENTRAL) - timedelta(hours=args.hours)).date().isoformat()
     conn = rd.get_db_connection()
     c = conn.cursor()
-    report = dict(generated=datetime.now(rd.CENTRAL).strftime('%Y-%m-%d %H:%M %Z'), hours=args.hours,
-                  runs=check_runs(c, since), venues=check_venues(c, since_date, args.write),
-                  data=check_data(c, since_naive))
-    if args.write:
+    report = build(c, args.hours, write=args.write or args.save)
+    if args.save:
+        save(c, report)
+    if args.write or args.save:
         conn.commit()
     conn.close()
     print(json.dumps(report, indent=2, default=str) if args.json else render(report))

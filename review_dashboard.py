@@ -1122,6 +1122,56 @@ def _merge_scraper_venues(c_rows, pairs):
     return sorted(merged.values(), key=lambda r: -(r[1] or 0))
 
 
+def _report_html(markdown):
+    """The report's small markdown subset (#, ##, -, nested -, **bold**) as HTML."""
+    import html as _html
+    import re as _re
+    out, depth = [], 0
+    for line in markdown.split('\n'):
+        text = _re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', _html.escape(line.strip()))
+        level = 0 if not line.lstrip().startswith('- ') else (2 if line.startswith('  ') else 1)
+        while depth > level:
+            out.append('</ul>')
+            depth -= 1
+        while depth < level:
+            out.append('<ul>')
+            depth += 1
+        if level:
+            out.append(f'<li>{text[2:]}</li>')
+        elif line.startswith('## '):
+            out.append(f'<h2>{text[3:]}</h2>')
+        elif line.startswith('# '):
+            out.append(f'<h1>{text[2:]}</h1>')
+        elif text:
+            out.append(f'<p>{text}</p>')
+    out += ['</ul>'] * depth
+    return '\n'.join(out)
+
+
+@app.route('/reports')
+@app.route('/reports/<report_date>')
+def reports(report_date=None):
+    """Daily scrape reports, saved by scrape_check.save_today() at the end of each scrape run."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        if report_date:
+            c.execute("SELECT report_date, markdown FROM scrape_reports WHERE report_date = %s", (report_date,))
+            row = c.fetchone()
+            if not row:
+                return 'No report for that date', 404
+            return render_template('reports.html', report={'report_date': row[0], 'html': _report_html(row[1])})
+        c.execute("SELECT report_date, generated_at, summary FROM scrape_reports ORDER BY report_date DESC LIMIT 90")
+        rows = [{'report_date': d, 'summary': s,
+                 'generated': g.astimezone(CENTRAL).strftime('%H:%M') if g else ''} for d, g, s in c.fetchall()]
+    except Exception:
+        conn.rollback()
+        rows = []
+    finally:
+        conn.close()
+    return render_template('reports.html', reports=rows)
+
+
 @app.route('/venue_health')
 def venue_health():
     import traceback

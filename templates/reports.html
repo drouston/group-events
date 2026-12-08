@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Scrape Reports</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 1100px; margin: 0 auto; padding: 20px; background: #f5f5f5; color: #222; }
+        .header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+                  margin-bottom: 20px; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .header h1 { margin: 0; font-size: 22px; }
+        .back-btn { padding: 8px 16px; background: #f0f0f0; border: 1px solid #ddd; border-radius: 4px;
+                    text-decoration: none; color: #333; font-size: 14px; }
+        .back-btn:hover { background: #e0e0e0; }
+        .panel { background: white; padding: 16px 24px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .list a.row { display: block; padding: 12px 0; border-bottom: 1px solid #eee; text-decoration: none; color: inherit; }
+        .list a.row:last-child { border-bottom: 0; }
+        .list a.row:hover .date { text-decoration: underline; }
+        .date { font-weight: bold; color: #1a5fb4; }
+        .meta { color: #777; font-size: 12px; margin-left: 8px; }
+        .summary { font-size: 14px; color: #444; margin-top: 4px; }
+        .report h1 { font-size: 20px; margin-top: 4px; }
+        .report h2 { font-size: 16px; margin: 22px 0 6px; padding-bottom: 4px; border-bottom: 1px solid #eee; }
+        .report ul { margin: 4px 0; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+        .report ul ul { margin: 0; }
+        .nav { display: flex; gap: 8px; }
+    </style>
+</head>
+<body>
+{% if report %}
+    <div class="header">
+        <h1>Scrape report · {{ report.report_date }}</h1>
+        <div class="nav">
+            <a href="/reports" class="back-btn">&#8592; All reports</a>
+            <a href="/dashboard-uinizti3" class="back-btn">Review Dashboard</a>
+        </div>
+    </div>
+    <div class="panel report">{{ report.html | safe }}</div>
+{% else %}
+    <div class="header">
+        <h1>Scrape reports</h1>
+        <a href="/dashboard-uinizti3" class="back-btn">&#8592; Review Dashboard</a>
+    </div>
+    <div class="panel list">
+        {% for r in reports %}
+        <a class="row" href="/reports/{{ r.report_date }}">
+            <span class="date">{{ r.report_date }}</span><span class="meta">updated {{ r.generated }}</span>
+            <div class="summary">{{ r.summary }}</div>
+        </a>
+        {% else %}
+        <p>No reports yet. Each scrape run saves one when it finishes.</p>
+        {% endfor %}
+    </div>
+{% endif %}
+</body>
+</html>

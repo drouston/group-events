@@ -3952,4 +3952,11 @@ if __name__ == "__main__":
         end_run(error=f"{type(e).__name__}: {e}")
         raise
     end_run()
+    if not args.dry_run and DATABASE_URL:
+        try:
+            import scrape_check
+            scrape_check.save_today()
+            print("✓ Scrape report saved")
+        except Exception as e:
+            print(f"  ⚠ Scrape report failed: {type(e).__name__}: {e}")
     print(f"✓ Scrape complete")
