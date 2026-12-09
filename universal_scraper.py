@@ -526,6 +526,8 @@ VENUES = {
         "name": "Dosey Doe - The Big Barn",
         "aliases": ["Dosey Doe"],
         "url": "https://www.doseydoetickets.com",
+        # /shows/N is one page per show (2026-12-08: a replaced show got a new number).
+        "link_trust": {"event_url": "key"},
         "city": "The Woodlands",
         "state": "TX",
         "wait_time": 5,
