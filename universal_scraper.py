@@ -1489,6 +1489,10 @@ def parse_seetickets_html(html, venue_config):
     state = venue_config.get('state', '')
     venue_name = venue_config['name']
     today = datetime.now()
+    # A listing up to a week past stays this year: the page keeps last night's show after
+    # midnight UTC, and rolling it to next year made 20 fake 2027 Warehouse Live rows (2026-12-09).
+    # save_to_database drops it as past.
+    year_cutoff = (today - timedelta(days=7)).date()
     events = []
     seen = set()  # deduplicate since HTML has repeated elements
     
@@ -1517,12 +1521,12 @@ def parse_seetickets_html(html, venue_config):
         for year in [today.year, today.year + 1]:
             try:
                 event_date = datetime.strptime(f"{date_str} {year}", "%b %d %Y")
-                if event_date.date() >= today.date():
+                if event_date.date() >= year_cutoff:
                     break
             except ValueError:
                 try:
                     event_date = datetime.strptime(f"{date_str} {year}", "%B %d %Y")
-                    if event_date.date() >= today.date():
+                    if event_date.date() >= year_cutoff:
                         break
                 except ValueError:
                     continue

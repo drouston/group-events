@@ -1,7 +1,7 @@
 """Daily scrape check: data changes, venue issues and run status since the last report.
 
-    python3 scrape_check.py                # markdown report, last 24 hours
-    python3 scrape_check.py --hours 72     # a longer window
+    python3 scrape_check.py                # markdown report for today (since midnight Central)
+    python3 scrape_check.py --hours 72     # the last 72 hours instead
     python3 scrape_check.py --json         # the same findings as JSON
     python3 scrape_check.py --write        # also store today's venue health (needed for color changes)
     python3 scrape_check.py --save         # --write, plus store the report in scrape_reports for the dashboard
@@ -149,7 +149,8 @@ def check_venues(c, since_date, write):
 
 
 def check_data(c, since_naive):
-    """since_naive: ISO text, compared against the text timestamps in events and event_changes."""
+    """since_naive: UTC ISO text, compared against the text timestamps in events and event_changes
+    (Railway writes them in UTC)."""
     out = {}
     today = datetime.now(rd.CENTRAL).date().isoformat()
     out['new_by_venue'] = dict(Counter(r[0] for r in q(c, '''SELECT venue FROM events
@@ -181,11 +182,10 @@ def check_data(c, since_naive):
     if not table_exists(c, 'event_changes'):
         out['changes_note'] = 'no change log yet (event_changes starts with the next deployed run)'
         return out
-    utc_since = datetime.now(timezone.utc).replace(tzinfo=None) - (datetime.now() - datetime.fromisoformat(since_naive))
     changes = q(c, '''SELECT ch.event_id, ch.venue, ch.field, ch.old_value, ch.new_value, e.name, e.start_date,
                              COALESCE(e.date_change_count, 0)
                       FROM event_changes ch LEFT JOIN events e ON e.id = ch.event_id
-                      WHERE ch.logged_at >= %s ORDER BY ch.id''', (utc_since.isoformat(),))
+                      WHERE ch.logged_at >= %s ORDER BY ch.id''', (since_naive,))
     out['tentative_new'], out['tentative_cleared'], out['canceled'], out['came_back'] = [], [], [], []
     out['date_moves'], updates = [], defaultdict(Counter)
     for eid, venue, field, old, new, name, date, moves in changes:
@@ -209,7 +209,8 @@ def check_data(c, since_naive):
 def render(report):
     L = []
     runs, venues, data = report['runs'], report['venues'], report['data']
-    L.append(f"# Scrape check, {report['generated']} (last {report['hours']}h)")
+    window = f"last {report['hours']}h" if report['hours'] else 'today'
+    L.append(f"# Scrape check, {report['generated']} ({window})")
 
     L.append('\n## Runs')
     if runs.get('note'):
@@ -293,10 +294,14 @@ def render(report):
     return '\n'.join(L)
 
 
-def build(c, hours=24, write=False):
-    since = datetime.now(timezone.utc) - timedelta(hours=hours)
-    since_naive = (datetime.now() - timedelta(hours=hours)).isoformat()
-    since_date = (datetime.now(rd.CENTRAL) - timedelta(hours=hours)).date().isoformat()
+def build(c, hours=None, write=False):
+    """hours=None: today since midnight Central (the daily cron starts then); else the last N hours."""
+    if hours:
+        since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    else:
+        since = datetime.now(rd.CENTRAL).replace(hour=0, minute=0, second=0, microsecond=0)
+    since_naive = since.astimezone(timezone.utc).replace(tzinfo=None).isoformat()
+    since_date = since.astimezone(rd.CENTRAL).date().isoformat()
     return dict(generated=datetime.now(rd.CENTRAL).strftime('%Y-%m-%d %H:%M %Z'), hours=hours,
                 runs=check_runs(c, since), venues=check_venues(c, since_date, write),
                 data=check_data(c, since_naive))
@@ -334,7 +339,7 @@ def save(c, report):
                json.dumps(report, default=str)))
 
 
-def save_today(hours=24):
+def save_today(hours=None):
     """Rebuild and store today's report, plus today's health snapshot. Called at the end of each scrape run."""
     conn = rd.get_db_connection()
     try:
@@ -347,7 +352,7 @@ def save_today(hours=24):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--hours', type=int, default=24)
+    ap.add_argument('--hours', type=int, default=None, help='last N hours instead of today')
     ap.add_argument('--json', action='store_true')
     ap.add_argument('--write', action='store_true', help="store today's venue health in venue_health_log")
     ap.add_argument('--save', action='store_true', help='--write, and store the report for the dashboard')
