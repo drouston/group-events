@@ -173,6 +173,7 @@ VENUES = {
     },
     "house_of_blues": {
         "name": "House of Blues Houston",
+        "auto_approve": True,  # eligible on venue health 2026-12-10
         "url": "https://houston.houseofblues.com/shows",
         "city": "Houston",
         "state": "TX",
@@ -375,6 +376,7 @@ VENUES = {
     },
     "shady_acres": {
         "name": "Shady Acres Saloon",
+        "auto_approve": True,  # eligible on venue health 2026-12-10
         "url": "https://shadyacressaloon.com/events/",
         "city": "Houston",
         "state": "TX",
@@ -558,6 +560,7 @@ VENUES = {
     },
     "under_the_volcano": {
         "name": "Under the Volcano",
+        "auto_approve": True,  # eligible on venue health 2026-12-10
         "url": "https://www.underthevolcanohouston.com/live-music/",
         "venue_url": "https://www.underthevolcanohouston.com/",
         "city": "Houston",
@@ -621,6 +624,7 @@ VENUES = {
     },
     "old_quarter": {
         "name": "Old Quarter Acoustic Cafe",
+        "auto_approve": True,  # eligible on venue health 2026-12-10
         "url": "https://www.prekindle.com/events/oldquarteracousticcafe",
         "venue_url": "http://www.oldquarteracousticcafe.com",
         "city": "Galveston",
@@ -682,6 +686,7 @@ VENUES = {
     },
     "nine_pm": {
         "name": "9PM Music Venue",
+        "auto_approve": True,  # eligible on venue health 2026-12-10
         "aliases": ["9PM Presents"],
         "url": "https://www.9pmpresents.com",
         "city": "Houston",
