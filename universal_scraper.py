@@ -32,7 +32,7 @@ def get_db_connection():
     if DATABASE_URL:
         import psycopg2
         db_url = DATABASE_URL.replace('postgres://', 'postgresql://', 1)
-        return psycopg2.connect(db_url)
+        return psycopg2.connect(db_url, connect_timeout=10)  # fail fast when the network drops
     return sqlite3.connect('events.db')
 
 
@@ -3582,6 +3582,11 @@ def start_run(mode, group, venue=None):
         queued_at TIMESTAMPTZ, started_at TIMESTAMPTZ, ended_at TIMESTAMPTZ, status TEXT,
         venues_planned INTEGER, venues_scraped INTEGER, venues_skipped INTEGER,
         venues_errored INTEGER, events_read INTEGER, error TEXT)''')
+    # Runs of one scheduled source never overlap, so an earlier unfinished row was cut short.
+    if RUN['source'] != 'manual':
+        c.execute("UPDATE scrape_runs SET status = 'failed', error = 'cut short (no end recorded)' "
+                  "WHERE source = %s AND grp IS NOT DISTINCT FROM %s AND status IN ('waiting', 'running')",
+                  (RUN['source'], group))
     c.execute("INSERT INTO scrape_runs (run_id, source, mode, grp, venue, queued_at, status) "
               "VALUES (%s, %s, %s, %s, %s, NOW(), 'waiting')", (RUN['id'], RUN['source'], mode, group, venue))
     conn.commit()
