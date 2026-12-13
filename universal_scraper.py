@@ -436,6 +436,8 @@ VENUES = {
         "city": "Houston",
         "state": "TX",
         "wait_time": 5,
+        # The events widget (Wix) loaded late or not at all on Railway: 645 chars, no events (2026-12-08..12).
+        "wait_for": "a[href*='/event-details/']",
         "scroll_count": 3,
         "schedule_group": "afternoon",
         "auto_approve": True,
@@ -1167,7 +1169,7 @@ def _present_as_mac(driver, major):
 
 
 def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None, pagination_sentinel=None,
-                trim_duplicate_text=False, trim_hidden_text=False):
+                trim_duplicate_text=False, trim_hidden_text=False, wait_for=None):
     """Scrape a page using Selenium. The trim flags are page_trim's steps (see trim_options)."""
     print(f"Fetching {url}...")
     
@@ -1198,6 +1200,13 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
             print(f"  Page load passed {PAGE_LOAD_TIMEOUT}s, using what loaded so far")
             driver.execute_script("window.stop();")
         time.sleep(wait_time)
+        if wait_for:  # a late-loading widget: wait for its first element to appear
+            from selenium.webdriver.support.ui import WebDriverWait
+            from selenium.webdriver.common.by import By
+            try:
+                WebDriverWait(driver, 20).until(lambda d: d.find_elements(By.CSS_SELECTOR, wait_for))
+            except TimeoutException:
+                print(f"  ⚠ {wait_for} not found after 20s")
         
         for i in range(scroll_count):
             if pagination_sentinel:
@@ -2446,6 +2455,7 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
             scroll_count=scroll_count,
             load_more_id=venue.get('load_more_id'),
             pagination_sentinel=venue.get('pagination_sentinel'),
+            wait_for=venue.get('wait_for'),
             **trim_options(venue)
         )
 

@@ -31,6 +31,10 @@ STUCK_HOURS = 15
 # Short read: below this share of the venue's 30-day median, when the median is at least MIN_MEDIAN.
 SHORT_SHARE = 0.5
 MIN_MEDIAN = 6
+# A page under this many characters is likely empty, blocked or missing its events widget.
+TINY_PAGE = 1000
+# A page skipped as unchanged on every run for this many days (a stuck page hides behind the hash check).
+UNCHANGED_DAYS = 5
 # Rows whose date has moved this many times.
 DATE_MOVES_FLAG = 2
 
@@ -78,7 +82,7 @@ def check_runs(c, since):
 
 def check_venues(c, since_date, write):
     out = {'health_changes': [], 'blocked': [], 'errors': [], 'llm_unreadable': [], 'llm_cut_off': [],
-           'short_reads': [], 'short_pages': [], 'unstable': [], 'not_run': []}
+           'short_reads': [], 'short_pages': [], 'tiny_pages': [], 'unchanged_pages': [], 'unstable': [], 'not_run': []}
     stat_cols = [r[0] for r in q(c, "SELECT column_name FROM information_schema.columns WHERE table_name='scrape_stats'")]
     has_new = 'events_read' in stat_cols
     # Rows from before run tracking have skipped_unchanged backfilled as FALSE; treat them as unknown.
@@ -90,6 +94,7 @@ def check_venues(c, since_date, write):
              ((datetime.fromisoformat(since_date) - timedelta(days=30)).date().isoformat(),))
     history = defaultdict(list)
     pages = defaultdict(list)
+    unchanged_since = {}  # venue -> (first date of the current unchanged streak, chars)
     for date, venue, mode, total, error, splits, unstable, cut, chars, skipped, unparsed in rows:
         recent = date >= since_date
         local = ' (local venue)' if venue in LOCAL_VENUES else ''
@@ -104,7 +109,22 @@ def check_venues(c, since_date, write):
                 out['llm_cut_off'].append(dict(venue=venue, date=date, responses=cut))
             if unstable:
                 out['unstable'].append(dict(venue=venue, date=date, skipped_cancellation_checks=unstable))
-        if error or skipped:
+        if error:
+            continue
+        if skipped:
+            unchanged_since.setdefault(venue, (date, chars))
+            unchanged_since[venue] = (unchanged_since[venue][0], chars)
+        elif skipped is False:
+            unchanged_since.pop(venue, None)
+        if recent and chars:
+            if chars < TINY_PAGE and not any(e['venue'] == venue for e in out['tiny_pages']):
+                out['tiny_pages'].append(dict(venue=venue, date=date, chars=chars))
+            pbase = pages[venue]
+            if len(pbase) >= 3 and chars < statistics.median(pbase) * SHORT_SHARE:
+                out['short_pages'].append(dict(venue=venue, date=date, chars=chars, usual=int(statistics.median(pbase))))
+        if chars:
+            pages[venue].append(chars)
+        if skipped:
             continue
         if recent:
             base = [n for n in history[venue] if n > 0]
@@ -112,14 +132,11 @@ def check_venues(c, since_date, write):
                 med = statistics.median(base)
                 if med >= MIN_MEDIAN and (total or 0) < med * SHORT_SHARE:
                     out['short_reads'].append(dict(venue=venue, date=date, events=total or 0, usual=med))
-            pbase = pages[venue]
-            if chars and len(pbase) >= 3:
-                med = statistics.median(pbase)
-                if chars < med * SHORT_SHARE:
-                    out['short_pages'].append(dict(venue=venue, date=date, chars=chars, usual=int(med)))
         history[venue].append(total or 0)
-        if chars:
-            pages[venue].append(chars)
+    cutoff = (datetime.fromisoformat(since_date) - timedelta(days=UNCHANGED_DAYS - 1)).date().isoformat()
+    for venue, (first, chars) in sorted(unchanged_since.items(), key=lambda x: x[1][0]):
+        if first <= cutoff:
+            out['unchanged_pages'].append(dict(venue=venue, since=first, chars=chars))
 
     data = rd.venue_health_data()
     today = datetime.now(rd.CENTRAL).date().isoformat()
@@ -243,6 +260,11 @@ def render(report):
         L.append(f"- **LLM output cut off:** {e['venue']} {e['date']} ({e['responses']})")
     for e in venues['short_reads']:
         L.append(f"- **Short read:** {e['venue']} {e['date']}: {e['events']} events, usually {e['usual']:g}")
+    for e in venues['tiny_pages']:
+        L.append(f"- **Tiny page:** {e['venue']} {e['date']}: {e['chars']} chars")
+    if venues['unchanged_pages']:
+        L.append(f"- **Page unchanged {UNCHANGED_DAYS}+ days:** " + ', '.join(
+            f"{e['venue']} (since {e['since'][5:]}, {e['chars']} chars)" for e in venues['unchanged_pages']))
     for e in venues['short_pages']:
         L.append(f"- **Short page:** {e['venue']} {e['date']}: {e['chars']} chars, usually {e['usual']}")
     for e in venues['unstable']:
