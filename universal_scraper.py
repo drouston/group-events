@@ -901,6 +901,37 @@ def get_stored_hash(venue_key):
     conn.close()
     return row[0] if row else None
 
+CAPTURES_KEPT = 3
+
+
+def capture_page_if_requested(venue_key, page_text, html):
+    """One-shot page capture: a row in page_capture_requests (see page_capture.py) saves this
+    fetch's text and gzipped HTML to page_captures, then the request is cleared."""
+    if not DATABASE_URL:
+        return
+    import gzip
+    import psycopg2
+    try:
+        conn = get_db_connection()
+        c = conn.cursor()
+        c.execute("CREATE TABLE IF NOT EXISTS page_capture_requests (venue_key TEXT PRIMARY KEY, requested_at TIMESTAMPTZ DEFAULT NOW())")
+        c.execute('''CREATE TABLE IF NOT EXISTS page_captures (id SERIAL PRIMARY KEY, venue_key TEXT,
+                     captured_at TIMESTAMPTZ DEFAULT NOW(), run_id TEXT, run_source TEXT, text TEXT, html_gz BYTEA)''')
+        c.execute("DELETE FROM page_capture_requests WHERE venue_key = %s", (venue_key,))
+        if c.rowcount:
+            c.execute("INSERT INTO page_captures (venue_key, run_id, run_source, text, html_gz) VALUES (%s, %s, %s, %s, %s)",
+                      (venue_key, RUN['id'], RUN['source'], page_text,
+                       psycopg2.Binary(gzip.compress((html or '').encode())) if html else None))
+            c.execute('''DELETE FROM page_captures WHERE venue_key = %s AND id NOT IN
+                         (SELECT id FROM page_captures WHERE venue_key = %s ORDER BY id DESC LIMIT %s)''',
+                      (venue_key, venue_key, CAPTURES_KEPT))
+            print(f"  📸 Page captured ({len(page_text)} chars text, {len(html or '')} chars HTML)")
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"  ⚠ Page capture failed: {type(e).__name__}: {e}")
+
+
 def update_stored_hash(venue_key, content_hash):
     """Update or insert the hash for a venue in venue_cache"""
     conn = get_db_connection()
@@ -2458,6 +2489,8 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
             wait_for=venue.get('wait_for'),
             **trim_options(venue)
         )
+
+    capture_page_if_requested(venue_key, page_text, html)
 
     # Hash check — skip LLM if content unchanged (not for onboard mode)
     content_hash = get_content_hash(page_text)
