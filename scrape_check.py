@@ -82,7 +82,8 @@ def check_runs(c, since):
 
 def check_venues(c, since_date, write):
     out = {'health_changes': [], 'blocked': [], 'errors': [], 'llm_unreadable': [], 'llm_cut_off': [],
-           'short_reads': [], 'short_pages': [], 'tiny_pages': [], 'unchanged_pages': [], 'unstable': [], 'not_run': []}
+           'short_reads': [], 'short_pages': [], 'tiny_pages': [], 'unchanged_pages': [], 'captures': [], 'capture_requests': [],
+           'approve_on_ineligible': [], 'approve_off_eligible': [], 'unstable': [], 'not_run': []}
     stat_cols = [r[0] for r in q(c, "SELECT column_name FROM information_schema.columns WHERE table_name='scrape_stats'")]
     has_new = 'events_read' in stat_cols
     # Rows from before run tracking have skipped_unchanged backfilled as FALSE; treat them as unknown.
@@ -144,6 +145,24 @@ def check_venues(c, since_date, write):
     for v in data['venues']:
         if v['venue'] in configured and (v.get('days_since') is None or v['days_since'] > 2):
             out['not_run'].append(dict(venue=v['venue'], last_run=v.get('last_scraped_label')))
+    # Auto-approve config vs. eligibility. An explicit "auto_approve": False is a deliberate hold.
+    by_name = {v['name']: v for v in VENUES.values()}
+    for v in data['venues']:
+        cfg = by_name.get(v['venue'])
+        if not cfg:
+            continue
+        eligible = v.get('auto_approve_status') == 'eligible'
+        if cfg.get('auto_approve') and not eligible:
+            out['approve_on_ineligible'].append(dict(venue=v['venue'], blockers=v.get('auto_approve_blockers') or []))
+        elif eligible and 'auto_approve' not in cfg:
+            out['approve_off_eligible'].append(dict(venue=v['venue']))
+
+    if table_exists(c, 'page_captures'):
+        out['captures'] = [dict(venue=k, at=at, source=src, chars=n) for k, at, src, n in q(c, '''
+            SELECT venue_key, captured_at AT TIME ZONE 'America/Chicago', run_source, LENGTH(text) FROM page_captures
+            WHERE (captured_at AT TIME ZONE 'America/Chicago')::date >= %s ORDER BY id''', (since_date,))]
+    if table_exists(c, 'page_capture_requests'):
+        out['capture_requests'] = [r[0] for r in q(c, "SELECT venue_key FROM page_capture_requests ORDER BY requested_at")]
     if not table_exists(c, 'venue_health_log'):
         if write:
             c.execute('''CREATE TABLE venue_health_log (snap_date TEXT, venue TEXT, health TEXT, reasons TEXT,
@@ -269,6 +288,15 @@ def render(report):
         L.append(f"- **Short page:** {e['venue']} {e['date']}: {e['chars']} chars, usually {e['usual']}")
     for e in venues['unstable']:
         L.append(f"- **Cancellation check skipped (too many missing):** {e['venue']} {e['date']}")
+    for e in venues['captures']:
+        L.append(f"- 📸 **Page captured:** {e['venue']} {e['at']:%m-%d %H:%M} ({e['source'] or 'manual'}, {e['chars']} chars); "
+                 f"`python3 page_capture.py fetch {e['venue']}`")
+    if venues['capture_requests']:
+        L.append("- 📸 **Capture requested, waiting for a run:** " + ', '.join(venues['capture_requests']))
+    for e in venues['approve_on_ineligible']:
+        L.append(f"- **Auto-approve on, not eligible:** {e['venue']} ({', '.join(e['blockers'])})")
+    if venues['approve_off_eligible']:
+        L.append("- **Eligible, auto-approve off:** " + ', '.join(e['venue'] for e in venues['approve_off_eligible']))
     if venues['not_run']:
         L.append("- **No recent successful run:** " + ', '.join(f"{v['venue']} ({v['last_run']})" for v in venues['not_run']))
 

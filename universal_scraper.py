@@ -664,6 +664,7 @@ VENUES = {
     },
     "notsuoh": {
         "name": "Notsuoh",
+        "auto_approve": False,  # held 2026-12-10: event types misread (non-shows came in as music)
         "url": "https://www.notsuoh.com/events",
         "venue_url": "https://www.notsuoh.com/",
         "city": "Houston",
