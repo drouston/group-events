@@ -1398,6 +1398,8 @@ arts - gallery openings, art exhibitions, museum events, visual arts shows
 sports - games, matches, sporting events
 civic - government meetings, council sessions, committee meetings, public hearings, city business
 private_event - private parties, closed or invite-only events
+closure - a notice that the venue is closed (holiday, maintenance) or opens late
+A band or act name that merely contains a word like "closed" (often with "w/" openers) is still music.
 other - anything that doesn't fit above
 Return JSON: {"results": [{"i": 0, "type": "music"}, ...]}"""
     try:
@@ -1986,7 +1988,7 @@ FULL_FIELDS = """- name: Event name which may include music headliners, opening 
 - ticket_url: if external ticketing url link is present, otherwise null
 - event_url: if present, otherwise null
 - description: Brief description
-- event_type: Classify as one of: 'music', 'comedy', 'open_mic', 'happy_hour', 'performing_arts', 'arts', 'sports', 'civic', 'private_event', or 'other'. Use 'music' as default if unclear.
+- event_type: Classify as one of: 'music', 'comedy', 'open_mic', 'happy_hour', 'performing_arts', 'arts', 'sports', 'civic', 'private_event', 'closure' (a notice that the venue is closed, e.g. for a holiday), or 'other'. Use 'music' as default if unclear.
 - genre: Music genre/category if discernible
 - location: Specific room, stage, or area within the venue if mentioned (e.g. 'Main Stage', 'Upstairs', 'Lawn'), otherwise null
 - sold_out: true if event is sold out, false otherwise
