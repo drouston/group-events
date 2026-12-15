@@ -83,6 +83,7 @@ def init_db():
 VENUES = {
     "bad_astronaut": {
         "name": "Bad Astronaut Brewing Co.",
+        "auto_approve": True,  # eligible on venue health 2026-12-15
         "url": "https://www.prekindle.com/events/bad-astronaut-brewing-co",
         "venue_url": "https://badastronautbeer.com/",
         "city": "Houston",
@@ -235,6 +236,7 @@ VENUES = {
     },
     "bayou_music_center": {
         "name": "Bayou Music Center",
+        "auto_approve": True,  # eligible on venue health 2026-12-15
         "url": "https://www.bayoumusiccenter.com/shows",
         "city": "Houston",
         "state": "TX",
@@ -353,6 +355,7 @@ VENUES = {
     },
     "punchline_htx": {
         "name": "Punch Line Houston",
+        "auto_approve": True,  # eligible on venue health 2026-12-15
         "url": "https://www.punchlinehtx.com/shows",
         "city": "Houston",
         "state": "TX",
@@ -387,6 +390,7 @@ VENUES = {
     },
     "mucky_duck": {
         "name": "McGonigel's Mucky Duck",
+        "auto_approve": True,  # eligible on venue health 2026-12-15
         "url": "https://www.mcgonigels.com/",
         "city": "Houston",
         "state": "TX",
@@ -539,6 +543,7 @@ VENUES = {
     },
     "den_comedy": {
         "name": "The Den Comedy Club",
+        "auto_approve": True,  # eligible on venue health 2026-12-15
         # Inside Wolfsmiths; tickets are Shopify store items, one per show (Squarespace /tickets
         # 404s since the store moved, 2026-11).
         "url": "https://thedencomedyclub.com/collections/tickets",
@@ -586,6 +591,7 @@ VENUES = {
     },
     "green_oaks_tavern": {
         "name": "Green Oaks Tavern",
+        "auto_approve": True,  # eligible on venue health 2026-12-15
         # The calendar page is only an embedded Google Calendar; read its public feed.
         "ical_url": "https://calendar.google.com/calendar/ical/greenoakstavern%40gmail.com/public/basic.ics",
         "ics_single_venue": True,
@@ -597,6 +603,7 @@ VENUES = {
     },
     "super_happy_fun_land": {
         "name": "Super Happy Fun Land",
+        "auto_approve": True,  # eligible on venue health 2026-12-15
         # The site's calendar is only an embedded Google Calendar; read its public feed.
         "ical_url": "https://calendar.google.com/calendar/ical/a1ob6eg4vrp1tgvqbbbsq225q4%40group.calendar.google.com/public/basic.ics",
         "ics_single_venue": True,
@@ -607,6 +614,7 @@ VENUES = {
     },
     "emmits_place": {
         "name": "Emmit's Place",
+        "auto_approve": True,  # eligible on venue health 2026-12-15
         "url": "https://emmitsplace.com/event-calendar-for-emmits-place/",
         "venue_url": "https://emmitsplace.com/",
         "city": "Houston",
@@ -635,6 +643,7 @@ VENUES = {
     },
     "the_end": {
         "name": "The End",
+        "auto_approve": True,  # eligible on venue health 2026-12-15
         "aliases": ["The End HTX"],
         "url": "https://theendhtx.com/shows/",
         "venue_url": "https://theendhtx.com/",
@@ -644,6 +653,7 @@ VENUES = {
     },
     "bohemeos": {
         "name": "Bohemeo's",
+        "auto_approve": True,  # eligible on venue health 2026-12-15
         "aliases": ["Bohemeos"],
         # The list page's text loses event titles (the LLM invented names); its iCal feed has them.
         "ical_url": "https://bohemeos.com/?post_type=tribe_events&ical=1&eventDisplay=list",
@@ -713,6 +723,7 @@ VENUES = {
     },
     "stubbs_austin": {
         "name": "Stubb's Bar-B-Q",
+        "auto_approve": True,  # eligible on venue health 2026-12-15
         "url": "https://stubbsaustin.com/concert-calendar/",
         "city": "Austin",
         "state": "TX",
@@ -857,6 +868,7 @@ VENUES = {
     },
     "fallout_theater": {
         "name": "Fallout Theater",
+        "auto_approve": True,  # eligible on venue health 2026-12-15
         "url": "https://falloutcomedy.com/comedy-shows/",
         "city": "Austin",
         "state": "TX",
@@ -871,6 +883,7 @@ VENUES = {
     },
     "ballroom_29th_street": {
         "name": "29th Street Ballroom",
+        "auto_approve": True,  # eligible on venue health 2026-12-15
         "aliases": ["Spider House Ballroom"],
         "url": "https://www.29thstreetballroom.com/upcoming",
         "city": "Austin",
