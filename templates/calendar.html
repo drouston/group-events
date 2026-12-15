@@ -512,7 +512,7 @@
             el.innerHTML = events.map(e => {
                 const d = formatDate(e.start_date);
                 const t = formatTime(e.start_time);
-                const link = e.event_url || e.ticket_url || e.venue_url;
+                const link = e.event_url || e.ticket_url || e.scrape_url || e.venue_url;
                 const name = link
                     ? `<a href="/e/${e.id}" target="_blank" class="event-name-link">${e.name}</a>`
                     : e.name;
@@ -572,7 +572,7 @@
                 return `<span class="sold-out-link">Postponed</span>`;
             }
             if (e.sold_out) {
-                const link = e.event_url || e.ticket_url || e.venue_url;
+                const link = e.event_url || e.ticket_url || e.scrape_url || e.venue_url;
                 return link
                     ? `<a href="/e/${e.id}" target="_blank" class="sold-out-link">Sold out</a>`
                     : `<span class="sold-out-link">Sold out</span>`;
@@ -581,7 +581,7 @@
         }
 
         function nameCell(e) {
-            const link = e.event_url || e.ticket_url || e.venue_url;
+            const link = e.event_url || e.ticket_url || e.scrape_url || e.venue_url;
             const title = link
                 ? `<a href="/e/${e.id}" target="_blank" class="event-name-link">${e.name}</a>`
                 : e.name;

@@ -83,7 +83,22 @@ def get_event_by_id(event_id):
     row = c.fetchone()
     event = dict(zip([col[0] for col in c.description], row)) if row else None
     conn.close()
+    if event:
+        event['scrape_url'] = scrape_url(event.get('source'))
     return event
+
+
+def scrape_url(source):
+    """The page a single-venue scraper reads (config url): an event's link when it has no
+    event or ticket link. None for multi-venue feeds and unknown sources."""
+    try:
+        from universal_scraper import VENUES
+    except Exception:
+        return None
+    cfg = VENUES.get(source or '')
+    if not cfg or (cfg.get('ical_url') and not cfg.get('ics_single_venue')):
+        return None
+    return cfg.get('url')
 
 from og_image import event_card_bp, init as init_og_image
 init_og_image(get_db_connection, get_event_by_id, get_city_branding)
@@ -578,7 +593,7 @@ def calendar():
 
     query = f'''SELECT id, name, start_date, end_date, doors_time, start_time, end_time,
                          multi_day, venue, location, city,
-                         price, genre, description, event_type, sold_out, event_url, ticket_url, venue_url, event_status
+                         price, genre, description, event_type, sold_out, event_url, ticket_url, venue_url, event_status, source
                          FROM events
                          WHERE status = 'approved'
                          AND visible = {vis}
@@ -613,6 +628,7 @@ def calendar():
             'event_url': row[16],
             'ticket_url': row[17],
             'venue_url': row[18],
+            'scrape_url': scrape_url(row[20]),
             'event_status': row[19]
         })
     conn.close()
