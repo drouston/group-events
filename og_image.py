@@ -470,11 +470,11 @@ def _preview_image_url(event, event_id):
 def share_redirect(event_id):
     event = _get_event_by_id(event_id)
     # Same fallback chain the calendar itself uses to decide whether an event's title
-    # is clickable at all (ticket_url || event_url || venue_url) -- this route only
+    # is clickable at all (event_url || ticket_url || venue_url) -- this route only
     # checked ticket_url, so any event carrying just an event_url (McGonigel's never
     # populates ticket_url at all; Dan Electro's, Continental Club/Big Top mostly don't
     # either) silently redirected to /calendar instead of the real event page.
-    redirect_url = event and (event.get("ticket_url") or event.get("event_url") or event.get("venue_url"))
+    redirect_url = event and (event.get("event_url") or event.get("ticket_url") or event.get("venue_url"))
     if not redirect_url:
         return redirect("/calendar")
 
@@ -526,7 +526,7 @@ def event_details(event_id):
     name = event.get("name") or f"{branding['name']} Event"
     venue = event.get("venue", "")
     title = f"{name} - {_format_share_date(event.get('start_date'))} @ {venue}" if venue else name
-    ticket_url = event.get("ticket_url") or event.get("event_url") or event.get("venue_url")
+    ticket_url = event.get("event_url") or event.get("ticket_url") or event.get("venue_url")
 
     start, end = _event_datetimes(event)
 
@@ -571,7 +571,7 @@ def event_ics(event_id):
         vevent.add("location", location)
     description_parts = [p for p in [
         event.get("description"),
-        event.get("ticket_url") or event.get("event_url"),
+        event.get("event_url") or event.get("ticket_url"),
     ] if p]
     if description_parts:
         vevent.add("description", "\n\n".join(description_parts))

@@ -512,7 +512,7 @@
             el.innerHTML = events.map(e => {
                 const d = formatDate(e.start_date);
                 const t = formatTime(e.start_time);
-                const link = e.ticket_url || e.event_url || e.venue_url;
+                const link = e.event_url || e.ticket_url || e.venue_url;
                 const name = link
                     ? `<a href="/e/${e.id}" target="_blank" class="event-name-link">${e.name}</a>`
                     : e.name;
@@ -572,7 +572,7 @@
                 return `<span class="sold-out-link">Postponed</span>`;
             }
             if (e.sold_out) {
-                const link = e.ticket_url || e.event_url || e.venue_url;
+                const link = e.event_url || e.ticket_url || e.venue_url;
                 return link
                     ? `<a href="/e/${e.id}" target="_blank" class="sold-out-link">Sold out</a>`
                     : `<span class="sold-out-link">Sold out</span>`;
@@ -581,7 +581,7 @@
         }
 
         function nameCell(e) {
-            const link = e.ticket_url || e.event_url || e.venue_url;
+            const link = e.event_url || e.ticket_url || e.venue_url;
             const title = link
                 ? `<a href="/e/${e.id}" target="_blank" class="event-name-link">${e.name}</a>`
                 : e.name;
@@ -602,10 +602,16 @@
             return `<span class="type-chip chip-${t}">${TYPE_LABELS[t] || t}</span>`;
         }
 
+        function venueText(e) {
+            return e.venue_url
+                ? `<a href="${e.venue_url}" target="_blank" rel="noopener" class="event-name-link">${e.venue}</a>`
+                : e.venue;
+        }
+
         function renderEventRow(e, showDate) {
             const t = formatTime(e.start_time);
             const price = priceCell(e);
-            const subParts = [e.venue];
+            const subParts = [venueText(e)];
             if (showDate) {
                 subParts.push(formatDate(e.start_date).short);
                 if (t) subParts.push(t);
@@ -624,7 +630,7 @@
                         <div class="event-sub">${subParts.join(' · ')}</div>
                     </td>
                     <td class="col-venue">
-                        <div>${e.venue}</div>
+                        <div>${venueText(e)}</div>
                         ${e.location ? `<div class="col-subtext">${e.location}</div>` : ''}
                     </td>
                     <td class="col-type-desktop">
