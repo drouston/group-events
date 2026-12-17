@@ -18,6 +18,7 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service as ChromeService
 from selenium.common.exceptions import TimeoutException
 import page_trim
+import venue_registry
 from bs4 import BeautifulSoup
 from openai import OpenAI
 import anthropic
@@ -333,10 +334,19 @@ VENUES = {
     },
     "houcalendar": {
         "name": "Houston Cultural Events Calendar",
-        "ical_url": "https://calendar.google.com/calendar/ical/k762aibsv1ictlhfcpbe3hpruq9900im%40import.calendar.google.com/public/basic.ics",
+        # Page scrape since 2026-12-16: the Google copy of its iCal feed froze on 2026-11-24 and the
+        # site's own feed is behind a Cloudflare challenge. 12 per page; 18 pages ran to July (2026-12-16).
+        "url": "https://www.houcalendar.com/events/list/?hide_subsequent_recurrences=1",
         "city": "Houston",
         "state": "TX",
-        "scraper": "google_ics",
+        "aggregator": True,
+        "auto_approve": False,  # held: multi-venue listings, new venues need review
+        "prompt_tier": "aggregator",
+        "keep_header_tags": True,
+        "wait_time": 6,
+        "paginated": True,
+        "next_page_selector": "a.tribe-events-c-nav__next",
+        "max_pages": 15,
     },
     "houston_city_calendar": {
         "name": "City of Houston",
@@ -1214,7 +1224,7 @@ def _present_as_mac(driver, major):
 
 
 def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None, pagination_sentinel=None,
-                trim_duplicate_text=False, trim_hidden_text=False, wait_for=None):
+                trim_duplicate_text=False, trim_hidden_text=False, wait_for=None, keep_header_tags=False):
     """Scrape a page using Selenium. The trim flags are page_trim's steps (see trim_options)."""
     print(f"Fetching {url}...")
     
@@ -1296,7 +1306,8 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
                 f.write(html)
             print(f"Saved debug HTML to {filename}")
         
-        page_text = html_to_text(html, url, drop_hidden=trim_hidden_text, dedupe=trim_duplicate_text)
+        page_text = html_to_text(html, url, drop_hidden=trim_hidden_text, dedupe=trim_duplicate_text,
+                                 keep_header_tags=keep_header_tags)
 
         print(f"Extracted {len(page_text)} characters")
         VENUE_RUN['page_chars'] = VENUE_RUN.get('page_chars', 0) + len(page_text)
@@ -1311,13 +1322,20 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
 def trim_options(venue):
     """Per-venue page trimming for LLM venues: repeated text on by default, hidden elements off
     (dropping them lost dates at Punch Line and Doc's in the 2026-11-16 comparison)."""
-    return {'trim_duplicate_text': venue.get('trim_duplicate_text', True),
+    opts = {'trim_duplicate_text': venue.get('trim_duplicate_text', True),
             'trim_hidden_text': venue.get('trim_hidden_text', False)}
+    if venue.get('keep_header_tags'):
+        opts['keep_header_tags'] = True
+    return opts
 
 
-def html_to_text(html, url, drop_hidden=False, dedupe=False):
-    """Page HTML to the plain text the LLM reads; the two flags are page_trim's steps."""
+def html_to_text(html, url, drop_hidden=False, dedupe=False, keep_header_tags=False):
+    """Page HTML to the plain text the LLM reads; the two flags are page_trim's steps.
+    keep_header_tags: for pages whose event cards hold title and date in a <header> (The Events Calendar)."""
     soup = BeautifulSoup(html, 'html.parser')
+    if keep_header_tags:
+        for tag in soup.find_all('header'):
+            tag.name = 'div'
     # Strip site chrome (nav menus, header, footer) before extracting text — this
     # is boilerplate that repeats verbatim across every page of a paginated venue
     # (see Numbers onboarding, 2026-07-23), diluting the real event content with
@@ -1795,7 +1813,7 @@ def scrape_google_ics(venue_config, mode='daily'):
         location_lower = location.lower()
         scraped_names = []
         for v in VENUES.values():
-            if em.is_multi_venue_feed(v) or v is venue_config:
+            if is_aggregator(v) or v is venue_config:
                 continue
             scraped_names.append(v['name'].lower())
             scraped_names.extend(a.lower() for a in v.get('aliases', []))
@@ -2022,6 +2040,10 @@ PROMPT_FIELDS = {
 - location: room or stage within the venue, or null
 """,
 }
+# Multi-venue calendars ("aggregator": True): the full fields plus each event's own venue.
+AGGREGATOR_FIELDS = """- venue_name: Name of the venue where this event takes place, as listed
+- venue_address: Street address of that venue if listed, otherwise null
+"""
 
 def _record_llm(venue_name, n_events):
     call = dict(LAST_LLM_CALL)
@@ -2054,6 +2076,13 @@ def extract_events_with_llm_raw(content, venue_name, venue_url, is_html=False, v
     venue_note = f"\n\nVENUE NOTE: {venue_instruction}" if venue_instruction else ""
     intro = (f'You are an expert at extracting structured event data from venue websites. The name of this venue is '
              f'"{venue_name}", and it\'s website is "{venue_url}". Today\'s date is {datetime.now().strftime("%Y-%m-%d")}.')
+    fields = FULL_FIELDS
+    if prompt_tier == 'aggregator':
+        intro = (f'You are an expert at extracting structured event data from multi-venue event calendars. '
+                 f'This page is from "{venue_name}" ({venue_url}), a calendar that lists events at many different '
+                 f'venues, so each event has its own venue. Today\'s date is {datetime.now().strftime("%Y-%m-%d")}. '
+                 f"Don't apply any timezone conversion.")
+        fields = FULL_FIELDS + AGGREGATOR_FIELDS
     if prompt_tier == 'full':
         # Trimmed 2026-11-03: the longer prompt (title-cleanup rules, date_changed, per-field
         # confidence) turned one misread date into a cascade at Arena Theatre.
@@ -2061,10 +2090,10 @@ def extract_events_with_llm_raw(content, venue_name, venue_url, is_html=False, v
     system_prompt = f"""{intro}
 
 Fields to extract:
-{PROMPT_FIELDS.get(prompt_tier) or FULL_FIELDS}{venue_note}
+{PROMPT_FIELDS.get(prompt_tier) or fields}{venue_note}
 {"If parsing HTML, look in div classes, data attributes, and any structured elements containing event information." if is_html else ""}
 Return ONLY valid JSON with an "events" array containing ALL events found."""
-    if prompt_tier != 'full':
+    if prompt_tier in PROMPT_FIELDS:
         # No blank placeholder lines: exact layout as tested (Arena flips on one blank line).
         html_hint = "\nIf parsing HTML, look in div classes, data attributes, and any structured elements containing event information." if is_html else ""
         system_prompt = f"""{intro}
@@ -2403,6 +2432,39 @@ def pre_filter_dates(venue_name, page_text):
     if new_dates:
         print(f"  ℹ {len(new_dates)} potentially new date(s) detected")
 
+def is_aggregator(cfg):
+    """Sources listing events at many venues: city ICS feeds and aggregator page scrapes."""
+    return em.is_multi_venue_feed(cfg) or bool((cfg or {}).get('aggregator'))
+
+
+def route_aggregator_events(events, venue_key):
+    """Give each aggregator listing its own venue: skipped at a venue we scrape, saved under a
+    reference venue's name, or under the name as read and flagged new_venue."""
+    scraped = {k: v for k, v in VENUES.items() if not is_aggregator(v)}
+    kept, skipped = [], 0
+    for ev in events:
+        raw_name = (ev.pop('venue_name', None) or '').strip()
+        address = (ev.pop('venue_address', None) or '').strip() or None
+        kind, key, cfg = venue_registry.resolve(raw_name, address, scraped)
+        if kind == 'scraped':
+            skipped += 1
+            print(f"  ↷ Skipping (scraped venue {key}): {raw_name} — {ev.get('name')}")
+            continue
+        if kind == 'reference':
+            ev['venue'] = cfg['name']
+            ev['venue_url'] = cfg.get('url', '')
+        else:
+            ev['venue'] = raw_name or VENUES[venue_key]['name']
+            ev['venue_url'] = ''
+            ev['flags'] = ev.get('flags', []) + ['new_venue']
+            if address:
+                ev['venue_address'] = address
+        kept.append(ev)
+    print(f"  ✓ Aggregator: {len(kept)} kept, {skipped} at scraped venues skipped, "
+          f"{sum('new_venue' in e.get('flags', []) for e in kept)} at unregistered venues")
+    return kept
+
+
 def _legacy_cancel(venue_key, events, dry_run):
     """Legacy cancellation, unless unified matching owns the venue (it cancels at save time)."""
     if dry_run or (MATCH_ENGINE == 'unified' and not is_city_calendar(venue_key)):
@@ -2540,8 +2602,10 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
 
     events = events_data.get('events', [])
     print(f"  ✓ Found {len(events)} events")
-    if venue.get('prompt_tier', 'full') != 'full':
+    if venue.get('prompt_tier', 'full') in PROMPT_FIELDS:
         classify_event_types(events)  # the smaller prompts don't ask for event_type
+    if venue.get('aggregator'):
+        events = route_aggregator_events(events, venue_key)
 
     # Toyota Center's ticket_url can't be trusted from the LLM extraction at all (see
     # get_toyota_carousel_tickets) — rebuilt here directly from the carousel instead, once
@@ -2553,12 +2617,16 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
                                              f"{_site.scheme}://{_site.netloc}" if _site.netloc else None) if u}
     for event in events:
         extracted = {f: event.get(f) for f in ('ticket_url', 'event_url')}
-        event['venue_url'] = venue.get('venue_url') or venue.get('url', '')
-        event['venue'] = venue['name']
-        event['city'] = venue['city']
-        event['state'] = venue['state']
+        if venue.get('aggregator'):  # venue and venue_url set by route_aggregator_events
+            event['city'] = event.get('city') or venue['city']
+            event['state'] = event.get('state') or venue['state']
+        else:
+            event['venue_url'] = venue.get('venue_url') or venue.get('url', '')
+            event['venue'] = venue['name']
+            event['city'] = venue['city']
+            event['state'] = venue['state']
         if event.get('name'):
-            event['name'] = strip_venue_reference(event['name'], venue['name'])
+            event['name'] = strip_venue_reference(event['name'], event['venue'])
         # link_trust 'drop': this field never holds a per-show link here, so it isn't saved;
         # the calendar falls back to the other link or the venue page.
         for field, trust in venue.get('link_trust', {}).items():
@@ -2882,7 +2950,7 @@ def shadow_log(c, events, shadow, legacy_outcomes, mode):
         today = datetime.now().date().isoformat()
         for venue_key in {e.get('venue_key') for e in events if e.get('venue_key')}:
             legacy = LAST_CANCEL_CHECK.get(venue_key)
-            if legacy is None or legacy.get('skipped') or em.is_multi_venue_feed(VENUES.get(venue_key)):
+            if legacy is None or legacy.get('skipped') or is_aggregator(VENUES.get(venue_key)):
                 continue
             venue = VENUES.get(venue_key, {}).get('name')
             legacy_missing = set(legacy.get('missing', []))
@@ -3163,7 +3231,9 @@ def cancel_unified(c, ph, events, shadow):
     postponement_targets = {d['target_id'] for d in shadow['decisions'] if d.get('reason') == 'possible_postponement'}
     # Each venue name the batch produced, plus the config name (rename fallback rows), is checked
     # on its own; a venue that came back empty isn't checked (venue health covers it).
-    groups = {(e['venue_key'], e['venue']) for e in events if unified_owns(e) and e.get('venue')}
+    # Aggregators list only part of each venue's calendar, so a listing they drop isn't a cancellation.
+    groups = {(e['venue_key'], e['venue']) for e in events if unified_owns(e) and e.get('venue')
+              and not is_aggregator(VENUES.get(e['venue_key']))}
     groups |= {(k, VENUES[k]['name']) for k, _ in groups}
     for venue_key, venue in sorted(groups):
         rows = shadow['rows_by_venue'].get(venue, [])
