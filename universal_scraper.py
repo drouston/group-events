@@ -2450,9 +2450,14 @@ def route_aggregator_events(events, venue_key):
             skipped += 1
             print(f"  ↷ Skipping (scraped venue {key}): {raw_name} — {ev.get('name')}")
             continue
+        if kind == 'reference' and cfg.get('skip'):
+            continue
         if kind == 'reference':
             ev['venue'] = cfg['name']
             ev['venue_url'] = cfg.get('url', '')
+            ev['location'] = ev.get('location') or venue_registry.room(raw_name, cfg)
+            if cfg.get('city'):
+                ev['city'] = cfg['city']
         else:
             ev['venue'] = raw_name or VENUES[venue_key]['name']
             ev['venue_url'] = ''
