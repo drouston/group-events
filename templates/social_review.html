@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Review: {{ p.city }} {{ type_label }} {{ p.start_date }}</title>
+<style>
+body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:#f4f3f8;color:#1a1a1a}
+main{max-width:1100px;margin:0 auto;padding:20px}
+h1{font-size:22px;margin:0 0 4px}
+.status{display:inline-block;padding:2px 10px;border-radius:12px;font-size:13px;font-weight:600;background:#e2e0ee}
+.status.approved,.status.published{background:#d4f5dd}.status.rejected,.status.canceled{background:#f9d6d6}
+.msg{background:#fff6cc;padding:10px 14px;margin:12px 0;border-radius:6px}
+.slides{display:flex;gap:10px;overflow-x:auto;padding:12px 0}
+.slides img{width:240px;height:300px;flex:none;border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.2)}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
+button,.btn{font:inherit;font-weight:600;padding:12px 20px;min-height:44px;border:0;border-radius:6px;cursor:pointer;text-decoration:none;display:inline-block}
+.approve{background:#1d7a3a;color:#fff}.reject{background:#a12323;color:#fff}.save{background:#1c0b45;color:#fff}.btn{background:#e2e0ee;color:#1a1a1a}
+fieldset{border:1px solid #d6d3e4;border-radius:6px;margin:0 0 10px;padding:10px 14px;background:#fff}
+legend{font-weight:600;font-size:14px}
+label{display:block;font-size:13px;margin-top:6px}
+input[type=text],textarea{width:100%;box-sizing:border-box;font:inherit;padding:8px;border:1px solid #c9c5da;border-radius:4px}
+.meta{font-size:13px;color:#555}
+.remove{display:flex;gap:6px;align-items:center;margin-top:8px;font-size:13px}
+</style>
+</head>
+<body>
+<main>
+<h1>{{ p.city }} · {{ type_label }} · {{ p.start_date }}{% if p.end_date != p.start_date %} to {{ p.end_date }}{% endif %}</h1>
+<span class="status {{ p.status }}">{{ p.status | replace('_', ' ') }}</span>
+{% if not p.llm_ok %}<span class="meta"> · picked without the LLM (check names and blurbs)</span>{% endif %}
+{% if msg %}<p class="msg" role="status">{{ msg }}</p>{% endif %}
+
+{% if p.slides %}
+<div class="slides">
+  {% for s in p.slides %}<img src="{{ url_for('social.slide', post_id=p.id, n=s.n) }}?v={{ p.approved_at or p.created_at }}{{ loop.index }}" alt="Slide {{ s.n + 1 }}: {{ s.name }}">{% endfor %}
+</div>
+{% else %}
+<p>No slides: this post was skipped (too few events).</p>
+{% endif %}
+
+<form method="post" action="{{ url_for('social.action', post_id=p.id) }}">
+<input type="hidden" name="t" value="{{ t }}">
+<div class="actions">
+  {% if p.status in ('pending_review', 'rejected', 'canceled') and p.slides %}<button class="approve" name="action" value="approve">Approve</button>{% endif %}
+  {% if p.status == 'pending_review' %}<button class="reject" name="action" value="reject">Reject</button>{% endif %}
+  {% if p.status == 'approved' %}<button class="reject" name="action" value="cancel">Cancel post</button>{% endif %}
+  {% if p.slides %}<a class="btn" href="{{ url_for('social.download', post_id=p.id, t=t) }}">Download slides + caption</a>{% endif %}
+</div>
+</form>
+
+{% if p.status in ('pending_review', 'approved') and p.slides %}
+<form method="post" action="{{ url_for('social.action', post_id=p.id) }}">
+<input type="hidden" name="t" value="{{ t }}">
+<input type="hidden" name="action" value="save">
+<h2 style="font-size:18px">Edit</h2>
+<label for="caption">Caption</label>
+<textarea id="caption" name="caption" rows="4">{{ p.caption }}</textarea>
+{% for e in p.post.events %}
+<fieldset>
+  <legend>{{ e.title }}</legend>
+  <div class="meta">{{ e.venue }}{% if e.room %} · {{ e.room }}{% endif %} · {{ e.start_date }} {{ e.start_time or 'TBA' }} · #{{ e.id }}</div>
+  <label for="dn_{{ e.id }}">Name on slide</label>
+  <input type="text" id="dn_{{ e.id }}" name="display_name_{{ e.id }}" value="{{ e.display_name }}">
+  <label for="vs_{{ e.id }}">Venue short name</label>
+  <input type="text" id="vs_{{ e.id }}" name="venue_short_{{ e.id }}" value="{{ e.venue_short }}">
+  <label for="bl_{{ e.id }}">Blurb</label>
+  <input type="text" id="bl_{{ e.id }}" name="blurb_{{ e.id }}" value="{{ e.blurb }}">
+  <label class="remove"><input type="checkbox" name="remove_{{ e.id }}" value="1"> Remove from post</label>
+</fieldset>
+{% endfor %}
+<button class="save">Save and re-render</button>
+</form>
+{% endif %}
+</main>
+</body>
+</html>

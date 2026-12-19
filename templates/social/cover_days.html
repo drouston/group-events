@@ -1,0 +1,39 @@
+{# Thursday ("THIS WEEKEND IN") and Monday ("THIS WEEK IN") covers:
+   one beveled window per day, listing that day's picks. #}
+{% extends "social/_base.html" %}
+{% block title %}{{ heading | title }} {{ city.name }}{% endblock %}
+{% block stage_class %}center{% endblock %}
+{% block extra_css %}
+.days{width:100%;display:grid;grid-template-columns:repeat({{ day_cols }},minmax(0,1fr));gap:20px;text-align:left}
+.day-bar{font-family:'VT323',monospace;font-size:42px;line-height:1;padding:8px 14px}
+.day-body{margin:10px;padding:18px 16px;display:flex;flex-direction:column;gap:18px;flex-grow:1;background:#000}
+.ev-name{font-family:'Space Mono',monospace;font-weight:700;font-size:26px;line-height:1.25;color:#fff}
+.ev-venue{margin-top:4px;font-family:'Space Mono',monospace;font-size:19px;line-height:1.3;color:var(--soft)}
+.ev-sold{color:#ff6b6b;font-weight:700;white-space:nowrap}
+{% endblock %}
+{% block content %}
+<p class="kicker">★ {{ city.handle | upper }} ★</p>
+<h1 class="headline rainbow" style="margin-top:12px;font-size:76px">{{ heading }}</h1>
+<p class="hero" style="margin-top:-4px;font-size:{{ hero_size }}px">{{ city.code }}</p>
+<div class="counter" style="font-size:64px">
+  <span class="digit">{{ range_start }}</span><span class="sep" style="padding:0 8px;color:#fff">—</span><span class="digit">{{ range_end }}</span>
+</div>
+<div class="grow"></div>
+<div class="days">
+  {% for d in days %}
+  <div class="win">
+    <div class="win-bar day-bar">{{ d.label }}</div>
+    <div class="day-body">
+      {% for e in d.events %}
+      <div>
+        <p class="ev-name">{{ e.display_name }}</p>
+        <p class="ev-venue">{{ e.venue_short }}{% if e.sold_out %}<br><span class="ev-sold">SOLD OUT</span>{% endif %}</p>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+<div class="grow"></div>
+<div style="display:flex;justify-content:flex-end;width:100%"><span class="swipe">SWIPE &gt;&gt;</span></div>
+{% endblock %}

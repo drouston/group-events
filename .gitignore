@@ -11,4 +11,4 @@ gpt_events.json
 seed_test_data.py
 timely_test.ics
 timely_test.xml
-test_llm.py
+test_llm.pysocial_out/

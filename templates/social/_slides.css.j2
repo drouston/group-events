@@ -1,0 +1,52 @@
+/* Shared slide styles. Rendered through Jinja so font URLs can point at
+   file:// paths (render script) or url_for('static', ...) (Flask preview). */
+@font-face{font-family:'Bungee';src:url('{{ font_base }}/bungee-latin-400-normal.woff2') format('woff2');font-weight:400}
+@font-face{font-family:'Bungee Shade';src:url('{{ font_base }}/bungee-shade-latin-400-normal.woff2') format('woff2');font-weight:400}
+@font-face{font-family:'Space Mono';src:url('{{ font_base }}/space-mono-latin-400-normal.woff2') format('woff2');font-weight:400}
+@font-face{font-family:'Space Mono';src:url('{{ font_base }}/space-mono-latin-700-normal.woff2') format('woff2');font-weight:700}
+@font-face{font-family:'VT323';src:url('{{ font_base }}/vt323-latin-400-normal.woff2') format('woff2');font-weight:400}
+
+*{box-sizing:border-box}
+html,body{margin:0;width:1080px;height:1350px;overflow:hidden}
+p,h1{margin:0}
+
+/* ---- Themes (one per post day) ---- */
+.theme-fri{--bg:#07060d;--bg-img:radial-gradient(circle at 20% 30%,#ff2bd6 0 2px,transparent 3px),radial-gradient(circle at 70% 60%,#22e6ff 0 2px,transparent 3px),radial-gradient(circle at 45% 85%,#fff 0 1.5px,transparent 2.5px),radial-gradient(circle at 85% 15%,#fff 0 1px,transparent 2px);--bg-size:220px 220px,310px 310px,170px 170px,130px 130px;--accent:#ff2bd6;--hero:#22e6ff;--kicker:#22e6ff;--soft:#c9c4ff;--title-bar:linear-gradient(90deg,#3b0a6e,#a12bd6)}
+.theme-thu{--bg:#1c0b45;--bg-img:radial-gradient(circle at 20% 30%,#fff 0 2px,transparent 3px),radial-gradient(circle at 70% 60%,#ffe14d 0 2px,transparent 3px),radial-gradient(circle at 45% 85%,#fff 0 1.5px,transparent 2.5px),radial-gradient(circle at 85% 15%,#c9b8ff 0 1px,transparent 2px);--bg-size:220px 220px,310px 310px,170px 170px,130px 130px;--accent:#ffe14d;--hero:#ffe14d;--kicker:#ffe14d;--soft:#c9b8ff;--title-bar:linear-gradient(90deg,#3b0a6e,#a12bd6)}
+.theme-mon{--bg:#08363a;--bg-img:linear-gradient(45deg,rgba(255,255,255,.05) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.05) 75%),linear-gradient(45deg,rgba(255,255,255,.05) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.05) 75%);--bg-size:64px 64px,64px 64px;--accent:#b6ff3b;--hero:#ffe14d;--kicker:#b6ff3b;--soft:#bfeee8;--title-bar:linear-gradient(90deg,#0a4d52,#13a39a)}
+
+/* ---- Frame: construction tape around a themed stage ---- */
+.tape{width:1080px;height:1350px;padding:28px;background:repeating-linear-gradient(45deg,#ffd400 0 28px,#111 28px 56px)}
+.stage{width:100%;height:100%;padding:56px 60px 52px;display:flex;flex-direction:column;gap:24px;background-color:var(--bg);background-image:var(--bg-img);background-size:var(--bg-size)}
+.theme-mon .stage{background-position:0 0,32px 32px}
+.center{align-items:center;text-align:center}
+.grow{flex-grow:1}
+
+/* ---- Type ---- */
+.kicker{font-family:'Space Mono',monospace;font-size:30px;letter-spacing:6px;color:var(--kicker)}
+.headline{font-family:'Bungee',sans-serif;font-weight:400;line-height:1;color:var(--accent);white-space:nowrap}
+.hero{font-family:'Bungee Shade',sans-serif;line-height:1;color:var(--hero)}
+.rainbow{background:linear-gradient(90deg,#ff3b3b,#ff9f1c,#ffe14d,#3dff7a,#22e6ff,#a65bff,#ff2bd6);-webkit-background-clip:text;background-clip:text;color:transparent}
+.rainbow-rule{height:8px;width:100%;background:linear-gradient(90deg,#ff3b3b,#ff9f1c,#ffe14d,#3dff7a,#22e6ff,#a65bff,#ff2bd6)}
+.mono{font-family:'Space Mono',monospace}
+
+/* ---- Hit-counter digits ---- */
+.counter{display:flex;align-items:center;gap:8px;font-family:'VT323',monospace;line-height:1}
+.digit{background:#000;color:#3dff7a;border:3px solid #3a3a3a;padding:4px 12px}
+.counter .label{color:#fff;margin-right:10px}
+.counter .sep{color:var(--soft)}
+
+/* ---- Beveled window ---- */
+.win{display:flex;flex-direction:column;background:#c0c0c0;border-top:4px solid #fff;border-left:4px solid #fff;border-right:4px solid #404040;border-bottom:4px solid #404040}
+.win-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;background:var(--title-bar);padding:10px 16px;color:#fff}
+.win-btns{display:flex;gap:8px}
+.win-btns span{width:30px;height:26px;background:#c0c0c0;border-top:3px solid #fff;border-left:3px solid #fff;border-right:3px solid #404040;border-bottom:3px solid #404040}
+.win-body{flex-grow:1;margin:12px;background:#000;border-top:4px solid #404040;border-left:4px solid #404040;border-right:4px solid #fff;border-bottom:4px solid #fff}
+
+/* ---- Badges ---- */
+.badges{display:flex;gap:16px;flex-wrap:wrap}
+.badge{font-family:'Bungee',sans-serif;font-size:34px;padding:8px 18px;line-height:1.1}
+.badge-solid{background:var(--accent);color:#07060d}
+.badge-line{border:4px solid #22e6ff;color:#22e6ff;padding:4px 16px}
+.badge-soldout{background:#ff4d4d;color:#07060d}
+.swipe{font-family:'Bungee',sans-serif;font-size:44px;color:#07060d;background:#ffd400;padding:10px 22px;border:4px solid #fff}

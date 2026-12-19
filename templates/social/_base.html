@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{% block title %}{{ city.handle }} slide{% endblock %}</title>
+<style>
+{% include "social/_slides.css.j2" %}
+{% block extra_css %}{% endblock %}
+</style>
+</head>
+<body class="theme-{{ theme }}">
+<div class="tape">
+<div class="stage {% block stage_class %}{% endblock %}">
+{% block content %}{% endblock %}
+</div>
+</div>
+</body>
+</html>

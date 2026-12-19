@@ -19,6 +19,9 @@ app = Flask(__name__)
 # own edge is the only proxy in front of this app.
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 
+from social.web import bp as social_bp  # social post review pages (social_cron.py builds them)
+app.register_blueprint(social_bp)
+
 # Database configuration - use PostgreSQL if DATABASE_URL exists (production), else SQLite (local)
 DATABASE_URL = os.environ.get('DATABASE_URL')
 
@@ -26,10 +29,7 @@ DATABASE_URL = os.environ.get('DATABASE_URL')
 # area for now (not per-city) - e.g. Houston/Woodlands/Sugar Land/Galveston are all
 # "Houston" until a finer neighborhood-level breakdown is built. Unmatched hosts
 # (local dev, the *.up.railway.app default domain) show everything unfiltered.
-HOST_CITY_GROUPS = {
-    'houeventlist.com': ['Houston', 'The Woodlands', 'Sugar Land', 'Galveston', 'Humble', 'Tomball'],
-    'atxeventlist.com': ['Austin'],
-}
+from cities import HOST_CITY_GROUPS
 
 def get_allowed_cities():
     """Cities to show for the current request's domain, or None for no filter."""
@@ -1666,5 +1666,9 @@ def health():
 
 if __name__ == '__main__':
     init_db()
+    from social import store as social_store
+    _conn = social_store.connect()
+    social_store.init(_conn)
+    _conn.close()
     port = int(os.environ.get('PORT', 5000))
     app.run(host='0.0.0.0', port=port, debug=False)  # debug=False for production

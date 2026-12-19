@@ -1,0 +1,24 @@
+{# Friday cover: "TONIGHT IN HOU" + a grid of the picks' short names. #}
+{% extends "social/_base.html" %}
+{% block title %}Tonight in {{ city.name }}{% endblock %}
+{% block stage_class %}center{% endblock %}
+{% block extra_css %}
+.picks{width:100%;border:3px solid var(--hero);padding:28px 36px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 24px;text-align:left;background:var(--bg);font-family:'Space Mono',monospace;font-weight:700;font-size:34px;color:#fff}
+.picks .star{color:var(--accent)}
+{% endblock %}
+{% block content %}
+<p class="kicker">★ {{ city.handle | upper }} ★</p>
+<h1 class="headline" style="margin-top:24px;font-size:104px">TONIGHT IN</h1>
+<p class="hero" style="margin-top:-8px;font-size:300px">{{ city.code }}</p>
+<div class="counter" style="font-size:84px">
+  <span class="label">{{ day_name }}</span>
+  {% for ch in date_digits %}{% if ch == '.' %}<span class="sep">.</span>{% else %}<span class="digit">{{ ch }}</span>{% endif %}{% endfor %}
+</div>
+<p class="rainbow" style="margin-top:16px;font-family:'Bungee',sans-serif;font-size:40px;line-height:1.1;white-space:nowrap">{{ tagline }}</p>
+<div class="grow"></div>
+<div class="picks">
+  {% for e in events %}<span><span class="star">★</span> {{ e.display_name }}</span>{% endfor %}
+</div>
+<div class="grow"></div>
+<div style="display:flex;justify-content:flex-end;width:100%"><span class="swipe">SWIPE &gt;&gt;</span></div>
+{% endblock %}
