@@ -9,8 +9,9 @@ from social.render import CITIES
 
 # Post type: built on that weekday (Mon=0), date window as offsets from build day,
 # earliest start time ('' = any, untimed allowed), pick count, sold-out shows allowed.
+# per_day: fill each day to this many (one per venue per day).
 RULES = {
-    'week':    {'weekday': 0, 'days': (0, 3), 'after': '17:30', 'picks': (5, 7), 'sold_out': False},
+    'week':    {'weekday': 0, 'days': (0, 3), 'after': '17:30', 'picks': (5, 24), 'sold_out': False, 'per_day': 6},
     'weekend': {'weekday': 3, 'days': (1, 3), 'after': '',      'picks': (6, 9), 'sold_out': True},
     'tonight': {'weekday': 4, 'days': (0, 0), 'after': '17:00', 'picks': (5, 6), 'sold_out': False},
 }
@@ -58,19 +59,39 @@ def candidates(conn, is_pg: bool, city_code: str, post_type: str, day: date) -> 
     return out
 
 
-def cap_venues(events: list[dict], limit: int = MAX_PER_VENUE) -> list[dict]:
-    seen: dict[str, int] = {}
+def cap_venues(events: list[dict], limit: int = MAX_PER_VENUE, per_day: bool = False) -> list[dict]:
+    """At most `limit` events per venue (per venue and day when per_day)."""
+    seen: dict[tuple, int] = {}
     out = []
     for e in events:
-        seen[e['venue']] = seen.get(e['venue'], 0) + 1
-        if seen[e['venue']] <= limit:
+        key = (e['venue'], e['start_date'] if per_day else None)
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] <= limit:
             out.append(e)
     return out
 
 
-def fallback_pick(cands: list[dict], n: int) -> list[dict]:
+def venue_cap(post_type: str, events: list[dict]) -> list[dict]:
+    """The post type's venue cap: one per venue per day for per-day posts, else MAX_PER_VENUE overall."""
+    if RULES[post_type].get('per_day'):
+        return cap_venues(events, 1, per_day=True)
+    return cap_venues(events)
+
+
+def fill_days(post_type: str, picks: list[dict], cands: list[dict]) -> list[dict]:
+    """Each day gets up to per_day events: the LLM's picks first, then unpicked candidates in start order."""
+    n = RULES[post_type]['per_day']
+    picked = {e['id'] for e in picks}
+    out = []
+    for e in venue_cap(post_type, picks + [c for c in cands if c['id'] not in picked]):
+        if sum(x['start_date'] == e['start_date'] for x in out) < n:
+            out.append(e)
+    return out
+
+
+def fallback_pick(cands: list[dict], n: int, post_type: str = 'weekend') -> list[dict]:
     """Picks without the LLM: spread across days in start order, venue cap applied."""
-    pool = cap_venues(cands)
+    pool = venue_cap(post_type, cands)
     days = sorted({e['start_date'] for e in pool})
     by_day = {d: [e for e in pool if e['start_date'] == d] for d in days}
     picks = []

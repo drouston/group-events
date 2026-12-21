@@ -29,8 +29,10 @@ CITIES = {
 POST_TYPES = {
     'tonight': {'theme': 'fri', 'cover': 'social/cover_tonight.html', 'top_label': 'TONIGHT IN {code}', 'badge': 'TONIGHT'},
     'weekend': {'theme': 'thu', 'cover': 'social/cover_days.html', 'top_label': 'THIS WEEKEND IN {code}', 'badge': None, 'heading': 'THIS WEEKEND IN'},
-    'week':    {'theme': 'mon', 'cover': 'social/cover_days.html', 'top_label': 'THIS WEEK IN {code}', 'badge': None, 'heading': 'THIS WEEK IN'},
+    'week':    {'theme': 'mon', 'cover': 'social/cover_days.html', 'top_label': 'THIS WEEK IN {code}', 'badge': None, 'heading': 'THIS WEEK IN',
+                'cover_only': True},
 }
+# cover_only: a single summary slide listing every pick by day (no event or closing slides).
 
 TAGLINE = 'live music · comedy · parties'
 
@@ -93,13 +95,16 @@ def build_slides(post: dict, font_base: str) -> list[Slide]:
         for e in sorted(events, key=lambda x: (x['start_date'], x.get('start_time') or '99')):
             by_day.setdefault(e['start_date'], []).append(e)
         n_days = len(by_day)
-        per_day = 3 if n_days <= 3 else 2
+        full = kind.get('cover_only')
+        per_day = None if full else (3 if n_days <= 3 else 2)
         days = [{'label': f"{d.strftime('%a').upper()} {md(d)}", 'events': evs[:per_day]}
                 for d, evs in sorted(by_day.items())]
-        cover_ctx = {**base, 'heading': kind['heading'], 'hero_size': 230 if n_days <= 3 else 170,
-                     'range_start': md(start), 'range_end': md(end), 'days': days,
+        cover_ctx = {**base, 'heading': kind['heading'], 'hero_size': 96 if full else (230 if n_days <= 3 else 170),
+                     'range_start': md(start), 'range_end': md(end), 'days': days, 'full': full,
                      'day_cols': min(n_days, 3) if n_days <= 3 else 2}
     slides.append(Slide('00_cover', kind['cover'], cover_ctx))
+    if kind.get('cover_only'):
+        return slides
 
     for i, e in enumerate(events, start=2):
         # Multi-day posts put the day in the label so the time stays on one line.
@@ -126,7 +131,9 @@ def render_html(post: dict, font_base: str) -> list[tuple[str, str]]:
 
 
 def render_pngs(post: dict) -> list[tuple[str, bytes]]:
-    """[(slide name, png bytes)], screenshotted in headless Chrome at exactly 1080x1350."""
+    """[(slide name, png bytes)], screenshotted in headless Chrome at exactly 1080x1350.
+
+    A full-day cover drops events that don't fit their card; post['events'] is trimmed to match."""
     from selenium import webdriver
     from selenium.webdriver.chrome.options import Options
 
@@ -149,6 +156,10 @@ def render_pngs(post: dict) -> list[tuple[str, bytes]]:
                 driver.get(path.as_uri())
                 driver.execute_async_script('const done = arguments[0]; document.fonts.ready.then(() => done());')
                 out.append((name, driver.get_screenshot_as_png()))
+                if POST_TYPES[post['type']].get('cover_only'):
+                    shown = {str(x) for x in driver.execute_script(
+                        "return [...document.querySelectorAll('.ev[data-id]')].map(e => e.dataset.id)")}
+                    post['events'] = [e for e in post['events'] if str(e['id']) in shown]
     finally:
         driver.quit()
     return out

@@ -29,7 +29,7 @@ def build(conn, city: str, post_type: str, day: date, dry_run: bool, out: Path |
     lo = picker.RULES[post_type]['picks'][0]
     print(f'[social] {tag}: {len(cands)} candidates')
     post = {'city': city, 'type': post_type, 'start': start, 'end': end, 'events': []}
-    if len(picker.cap_venues(cands)) < lo:
+    if len(picker.venue_cap(post_type, cands)) < lo:
         print(f'[social] {tag}: fewer than {lo} usable events, skipping post')
         if not dry_run and not existing:
             store.create(conn, post, 'skipped', True, '', False)
