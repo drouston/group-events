@@ -163,6 +163,12 @@ def check_venues(c, since_date, write):
             WHERE (captured_at AT TIME ZONE 'America/Chicago')::date >= %s ORDER BY id''', (since_date,))]
     if table_exists(c, 'page_capture_requests'):
         out['capture_requests'] = [r[0] for r in q(c, "SELECT venue_key FROM page_capture_requests ORDER BY requested_at")]
+    if table_exists(c, 'venue_blocks'):
+        today = datetime.now(rd.CENTRAL).date().isoformat()
+        out['suspended'] = [dict(venue=VENUES.get(k, {}).get('name', k), key=k, origin=o, since=(s or '')[:10],
+                                 reason=r, review_after=ra, due=bool(ra and ra <= today))
+                            for k, o, s, r, ra in q(c, """SELECT venue_key, origin, since, reason, review_after
+                                FROM venue_blocks WHERE state = 'suspended' ORDER BY review_after, venue_key""")]
     if not table_exists(c, 'venue_health_log'):
         if write:
             c.execute('''CREATE TABLE venue_health_log (snap_date TEXT, venue TEXT, health TEXT, reasons TEXT,
@@ -291,6 +297,10 @@ def render(report):
     for e in venues['captures']:
         L.append(f"- 📸 **Page captured:** {e['venue']} {e['at']:%m-%d %H:%M} ({e['source'] or 'manual'}, {e['chars']} chars); "
                  f"`python3 page_capture.py fetch {e['venue']}`")
+    for e in venues.get('suspended', []):
+        L.append(f"- ⏸ **Suspended{' — due for review' if e['due'] else ''}:** {e['venue']} ({e['origin']}) since "
+                 f"{e['since']}, {(e['reason'] or '').split(' at http')[0]}; review after {e['review_after']} "
+                 f"(`python3 politeness.py resume|allow {e['key']}`)")
     if venues['capture_requests']:
         L.append("- 📸 **Capture requested, waiting for a run:** " + ', '.join(venues['capture_requests']))
     for e in venues['approve_on_ineligible']:
@@ -366,6 +376,10 @@ def summary(report):
     blocked = {e['venue'] for e in v['blocked']}
     if blocked:
         parts.append(f"{len(blocked)} blocked")
+    suspended = {e['key'] for e in v.get('suspended', [])}
+    if suspended:
+        due = sum(e['due'] for e in v['suspended'])
+        parts.append(f"{len(suspended)} suspended" + (f" ({due} due for review)" if due else ''))
     errors = {e['venue'] for e in v['errors']}
     if errors:
         parts.append(f"{len(errors)} errors")

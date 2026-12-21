@@ -92,7 +92,7 @@ def test_review_links_and_cancellation_two_misses():
     decisions, stats, canceled = run(c, evs)
     assert decisions[-1]['decision'] == 'insert', decisions[-1]
     c.execute("SELECT duplicate_of_id, review_status FROM events WHERE name = 'John Roe'")
-    assert c.fetchone() == (None, 'pending')
+    assert c.fetchone() == (None, 'approved' if us.VENUES[KEY].get('auto_approve') else 'pending')
     assert get(c, keep)[5] is not None and get(c, keep)[4] == 'scheduled'   # replaced row: first miss
     assert get(c, gone)[5] is not None and get(c, gone)[4] == 'scheduled'   # first miss: flagged only
     decisions, stats, canceled = run(c, evs[:-1])
@@ -149,9 +149,74 @@ def test_cancellation_per_event_venue():
     assert all(get(c, r)[5] is None for r in a + b)                         # Room B untouched
 
 
+def exhibit(name, d, end=None, series='https://cal/series/fragility/'):
+    return {'name': name, 'start_date': d, 'end_date': end or d, 'venue': VENUE, 'venue_key': KEY,
+            'event_url': series, 'event_type': 'exhibition'}
+
+
+def test_exhibition_one_row_end_only_grows():
+    conn, c = db()
+    show = add(c, 'Fragility', D1, '20:00', link='https://t/show')      # a show with the same title
+    d0 = (date.today() + timedelta(days=1)).isoformat()
+    decisions, stats, _ = run(c, [exhibit('Fragility', d0, D1)])
+    assert decisions[0]['decision'] == 'insert', decisions[0]            # never matched to the show
+    c.execute("SELECT id, start_date, end_date, start_time FROM events WHERE event_type = 'exhibition'")
+    rid, start, end, t = c.fetchone()
+    assert (start, end, t) == (d0, D1, None)
+    later = (date.today() + timedelta(days=2)).isoformat()
+    decisions, _, _ = run(c, [exhibit('Fragility', later)])             # next day's listing, earlier end
+    assert decisions[0]['decision'] == 'update' and decisions[0]['target_id'] == rid, decisions[0]
+    c.execute("SELECT start_date, end_date FROM events WHERE id = ?", (rid,))
+    assert c.fetchone() == (d0, D1)                                     # start fixed, end not shortened
+    decisions, _, _ = run(c, [exhibit('Fragility', D2)])                # extends the run
+    c.execute("SELECT start_date, end_date FROM events WHERE id = ?", (rid,))
+    assert c.fetchone() == (d0, D2)
+    c.execute("SELECT COUNT(*) FROM events")
+    assert c.fetchone()[0] == 2 and get(c, show)[0] == 'Fragility'
+
+
+def test_show_never_matches_exhibition_and_exhibition_never_canceled():
+    conn, c = db()
+    c.execute("INSERT INTO events (name, start_date, end_date, venue, review_status, event_status, status, event_type)"
+              " VALUES ('Fragility', ?, ?, ?, 'approved', 'scheduled', 'approved', 'exhibition')", (D1, D2, VENUE))
+    ex = c.lastrowid
+    filler = [add(c, f'Filler Band {chr(65+i)}', D2, f'1{i}:00') for i in range(4)]
+    evs = [listing('Fragility', D1, None)] + [listing(f'Filler Band {chr(65+i)}', D2, f'1{i}:00') for i in range(4)]
+    decisions, _, _ = run(c, evs)
+    assert decisions[0]['decision'] == 'insert', decisions[0]
+    run(c, evs[1:])
+    run(c, evs[1:])
+    assert get(c, ex)[4] == 'scheduled' and get(c, ex)[5] is None, get(c, ex)
+
+
+def test_exhibition_rejected_and_reopened():
+    conn, c = db()
+    c.execute("INSERT INTO events (name, start_date, end_date, venue, review_status, event_status, status, event_type, event_url)"
+              " VALUES ('Old Show', ?, ?, ?, 'rejected', 'scheduled', 'rejected', 'exhibition', 'https://cal/series/old/')",
+              (D1, D1, VENUE))
+    decisions, _, _ = run(c, [exhibit('Old Show', D1, series='https://cal/series/old/')])
+    assert decisions[0]['decision'] == 'skip_rejected', decisions[0]
+    far = (date.today() + timedelta(days=200)).isoformat()
+    decisions, _, _ = run(c, [exhibit('Old Show', far, series='https://cal/series/old/')])
+    assert decisions[0]['decision'] == 'insert', decisions[0]            # a new run months later
+
+
+def test_normalize_exhibitions():
+    evs = us.normalize_exhibitions([
+        {'name': 'A', 'event_type': 'exhibition', 'start_date': D1, 'end_date': D1, 'start_time': '11:00',
+         'event_url': 'https://cal/event/a/x/', 'series_url': 'https://cal/series/a/'},
+        {'name': 'B', 'event_type': 'music', 'start_date': D1, 'start_time': '20:00', 'series_url': 'https://cal/series/b/'}])
+    assert evs[0]['event_url'] == 'https://cal/series/a/' and evs[0]['start_time'] is None and evs[0]['series_page']
+    assert 'series_url' not in evs[1] and evs[1]['start_time'] == '20:00'
+    long_run = dict(evs[0], end_date=(date.today() + timedelta(days=90)).isoformat())
+    assert us.expand_multi_night_events([long_run]) == [long_run]       # never split or flagged
+
+
 if __name__ == '__main__':
     for t in (test_update_reschedule_insert, test_review_links_and_cancellation_two_misses, test_canceled_row_reactivates,
-              test_cancellation_per_event_venue, test_end_date_null_clears_absent_keeps):
+              test_cancellation_per_event_venue, test_end_date_null_clears_absent_keeps,
+              test_exhibition_one_row_end_only_grows, test_show_never_matches_exhibition_and_exhibition_never_canceled,
+              test_exhibition_rejected_and_reopened, test_normalize_exhibitions):
         try:
             t()
             print('PASS', t.__name__)

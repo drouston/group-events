@@ -18,6 +18,7 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service as ChromeService
 from selenium.common.exceptions import TimeoutException
 import page_trim
+import politeness
 import venue_registry
 from bs4 import BeautifulSoup
 from openai import OpenAI
@@ -909,6 +910,7 @@ VENUES = {
         "scroll_count": 3,
     },
 }
+politeness.configure(VENUES)
 
 def get_content_hash(content):
     """Generate SHA256 hash of scraped content"""
@@ -1181,6 +1183,12 @@ def is_bot_challenge(html):
     return None
 
 
+def is_blank_page(html):
+    """An empty document: a hung load that a bot check never let through."""
+    return len(html) < BLANK_PAGE_CHARS and not BeautifulSoup(html, 'html.parser').get_text(strip=True)
+
+
+BLANK_PAGE_CHARS = 500
 MAC_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{}.0.0.0 Safari/537.36'
 _chrome_major_cache = []
 
@@ -1223,11 +1231,8 @@ def _present_as_mac(driver, major):
     })
 
 
-def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None, pagination_sentinel=None,
-                trim_duplicate_text=False, trim_hidden_text=False, wait_for=None, keep_header_tags=False):
-    """Scrape a page using Selenium. The trim flags are page_trim's steps (see trim_options)."""
-    print(f"Fetching {url}...")
-    
+def _open_driver(trim_hidden_text=False, load_timeout=None):
+    """Headless Chrome presented as desktop Mac Chrome. Returns (driver, service) for _shutdown_driver."""
     chrome_options = Options()
     chrome_options.add_argument('--headless')
     chrome_options.add_argument('--no-sandbox')
@@ -1243,16 +1248,26 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
     # Own process group, so every Chrome process this page started can be killed afterwards.
     service = ChromeService(popen_kw={'start_new_session': True})
     driver = webdriver.Chrome(options=chrome_options, service=service)
-    driver.set_page_load_timeout(PAGE_LOAD_TIMEOUT)
+    driver.set_page_load_timeout(load_timeout or PAGE_LOAD_TIMEOUT)
     if major:
         _present_as_mac(driver, major)
+    return driver, service
+
+
+def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None, pagination_sentinel=None,
+                trim_duplicate_text=False, trim_hidden_text=False, wait_for=None, keep_header_tags=False,
+                load_timeout=None):
+    """Scrape a page using Selenium. The trim flags are page_trim's steps (see trim_options)."""
+    print(f"Fetching {url}...")
+    politeness.before_fetch(url)
+    driver, service = _open_driver(trim_hidden_text, load_timeout)
 
     try:
         try:
             driver.get(url)
         except TimeoutException:
             # Keep whatever loaded; a hung page otherwise blocks for Chrome's 300s default.
-            print(f"  Page load passed {PAGE_LOAD_TIMEOUT}s, using what loaded so far")
+            print(f"  Page load passed {load_timeout or PAGE_LOAD_TIMEOUT}s, using what loaded so far")
             driver.execute_script("window.stop();")
         time.sleep(wait_time)
         if wait_for:  # a late-loading widget: wait for its first element to appear
@@ -1299,6 +1314,8 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
         challenge = is_bot_challenge(html)
         if challenge:
             raise BlockedPageError(f"{challenge} challenge at {url}")
+        if is_blank_page(html):
+            raise BlockedPageError(f"Blank page at {url}")
 
         if debug:
             filename = url.split('//')[-1].replace('/', '_') + '.html'
@@ -1425,7 +1442,8 @@ comedy - stand-up comedy, improv, comedy nights
 open_mic - open mic nights
 happy_hour - happy hour specials
 performing_arts - theater, opera, ballet, orchestra, symphony, dance performances
-arts - gallery openings, art exhibitions, museum events, visual arts shows
+arts - gallery openings, museum events, visual arts shows
+exhibition - an art exhibition, museum exhibit or installation open over days or weeks
 sports - games, matches, sporting events
 civic - government meetings, council sessions, committee meetings, public hearings, city business
 private_event - private parties, closed or invite-only events
@@ -1488,6 +1506,7 @@ def scrape_timely_api(venue_config, mode='daily'):
         
         try:
             print(f"  Fetching: {url}")
+            politeness.before_fetch(url)
             response = requests.get(url, timeout=10, headers={
                 'Accept': 'application/json',
                 'User-Agent': 'Mozilla/5.0',
@@ -1694,6 +1713,7 @@ def ajax_scrape(venue_config, mode='daily'):
     try:
         while True:
             url = ajax_url.format(offset=offset)
+            politeness.before_fetch(url)
             r = requests.get(
                 url,
                 params=params,
@@ -1744,6 +1764,7 @@ def scrape_google_ics(venue_config, mode='daily'):
     end_date = today + timedelta(days=days_out)
 
     try:
+        politeness.before_fetch(ical_url)
         response = requests.get(ical_url, timeout=15, headers={'User-Agent': 'Mozilla/5.0'})
         cal = Calendar.from_ical(response.content)
         all_events = recurring_ical_events.of(cal).between(today, end_date)
@@ -2043,7 +2064,15 @@ PROMPT_FIELDS = {
 # Multi-venue calendars ("aggregator": True): the full fields plus each event's own venue.
 AGGREGATOR_FIELDS = """- venue_name: Name of the venue where this event takes place, as listed
 - venue_address: Street address of that venue if listed, otherwise null
+- series_url: Link to the event's series page if listed, otherwise null
 """
+EXHIBITION_TYPE = ("'closure' (a notice that the venue is closed, e.g. for a holiday), 'exhibition' (an art "
+                   "exhibition, museum exhibit or installation open to visit during venue hours over days or weeks; "
+                   "not a one-time opening, talk, tour or class), or 'other'.")
+# Aggregator prompt: the full fields with 'exhibition' added to event_type.
+AGGREGATOR_EVENT_FIELDS = FULL_FIELDS.replace(
+    "'closure' (a notice that the venue is closed, e.g. for a holiday), or 'other'.", EXHIBITION_TYPE)
+assert AGGREGATOR_EVENT_FIELDS != FULL_FIELDS
 
 def _record_llm(venue_name, n_events):
     call = dict(LAST_LLM_CALL)
@@ -2082,7 +2111,7 @@ def extract_events_with_llm_raw(content, venue_name, venue_url, is_html=False, v
                  f'This page is from "{venue_name}" ({venue_url}), a calendar that lists events at many different '
                  f'venues, so each event has its own venue. Today\'s date is {datetime.now().strftime("%Y-%m-%d")}. '
                  f"Don't apply any timezone conversion.")
-        fields = FULL_FIELDS + AGGREGATOR_FIELDS
+        fields = AGGREGATOR_EVENT_FIELDS + AGGREGATOR_FIELDS
     if prompt_tier == 'full':
         # Trimmed 2026-11-03: the longer prompt (title-cleanup rules, date_changed, per-field
         # confidence) turned one misread date into a cascade at Arena Theatre.
@@ -2744,6 +2773,19 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
 # Venues the Railway daily runs skip: only `--group local`, run from a home Mac, reaches them.
 # The Railway weekly still tries them, to show whether they're still blocked.
 LOCAL_GROUP = 'local'
+# Venues with long crawl delays: only `--group polite` (its own overnight cron, no random delay) runs them.
+POLITE_GROUP = 'polite'
+
+
+def guarded_scrape(venue_key, mode, llm, dry_run):
+    """scrape_venue, skipped while the venue is suspended; a block suspends it (see politeness.py)."""
+    politeness.check_not_suspended(venue_key)
+    try:
+        return scrape_venue(venue_key, mode=mode, llm=llm, dry_run=dry_run)
+    except BlockedPageError as e:
+        state = politeness.record_block(venue_key, str(e), url=str(e).rsplit(' at ', 1)[-1], run_id=RUN.get('id'))
+        print(f"  ⏸ {VENUES[venue_key]['name']}: {state} after block ({politeness.origin()})")
+        raise
 
 
 def scrape_all_venues(mode='daily', llm=DEFAULT_LLM, auto_approve=False, group=None, dry_run=False):
@@ -2754,7 +2796,8 @@ def scrape_all_venues(mode='daily', llm=DEFAULT_LLM, auto_approve=False, group=N
     without a separate cron service per venue. Adding/moving a venue between
     schedules is then just a config edit, not new infra.
     """
-    venue_keys = [k for k, v in VENUES.items() if mode == 'weekly' or v.get('schedule_group') != LOCAL_GROUP]
+    venue_keys = [k for k, v in VENUES.items() if v.get('schedule_group') != POLITE_GROUP
+                  and (mode == 'weekly' or v.get('schedule_group') != LOCAL_GROUP)]
     if group:
         venue_keys = [k for k, v in VENUES.items() if v.get('schedule_group') == group]
         if not venue_keys:
@@ -2769,7 +2812,7 @@ def scrape_all_venues(mode='daily', llm=DEFAULT_LLM, auto_approve=False, group=N
         VENUE_RUN.clear()
         VENUE_RUN['started'] = time.time()
         try:
-            events, canceled_count = scrape_venue(venue_key, mode=mode, llm=llm, dry_run=dry_run)
+            events, canceled_count = guarded_scrape(venue_key, mode, llm, dry_run)
             for e in events or []:
                 e.setdefault('venue_key', venue_key)
             all_events.extend(events)
@@ -2777,6 +2820,8 @@ def scrape_all_venues(mode='daily', llm=DEFAULT_LLM, auto_approve=False, group=N
             if events is not None and not dry_run:
                 stats = save_to_database(events, mode=mode, auto_approve=auto_approve)
                 log_scrape_stats(VENUES[venue_key]['name'], mode, stats, canceled_count + (stats or {}).get('canceled', 0))
+        except politeness.VenueSuspended as e:
+            print(f"\n⏸ Skipping {VENUES[venue_key]['name']}: {e}")
         except Exception as e:
             print(f"✗ Error scraping {VENUES[venue_key]['name']}: {e}")
             if not dry_run:
@@ -2824,6 +2869,84 @@ def clean_title_tags(events):
     return events
 
 
+def normalize_exhibitions(events):
+    """An exhibition is one row for its run: its series page is its link, it has no show times,
+    and end_date is at least the listed day. Other listings drop series_url."""
+    for ev in events:
+        series = ev.pop('series_url', None)
+        if not em.is_exhibition(ev):
+            continue
+        if series:
+            ev['event_url'] = series
+            ev['series_page'] = True
+        for f in ('doors_time', 'start_time', 'end_time'):
+            ev[f] = None
+        start = ev.get('start_date')
+        if start and str(ev.get('end_date') or '')[:10] < start:
+            ev['end_date'] = start
+    return events
+
+
+SERIES_MAX_PAGES = 4
+SERIES_LOAD_TIMEOUT = 25
+SERIES_REFRESH_DAYS = 3
+
+
+def series_last_dates(urls, max_pages=SERIES_MAX_PAGES):
+    """{series url: last listed date} from The Events Calendar series pages, following next
+    links. One browser per page: the site challenges a second load in the same session.
+    A url that fails is left out."""
+    out = {}
+    for series_url in urls:
+        url, last = series_url, None
+        try:
+            for _ in range(max_pages):
+                _, html = scrape_page(url, wait_time=4, load_timeout=SERIES_LOAD_TIMEOUT)
+                soup = BeautifulSoup(html, 'html.parser')
+                dates = [t['datetime'] for t in soup.select('time[datetime]')
+                         if re.fullmatch(r'\d{4}-\d{2}-\d{2}', t['datetime'])]
+                if not dates or (last and max(dates) <= last):
+                    break
+                last = max(dates)
+                nxt = soup.select_one('a.tribe-events-c-nav__next[href]')
+                if not nxt:
+                    break
+                url = urljoin(url, nxt['href'])
+        except Exception as e:
+            print(f"  ⚠ Series page failed ({series_url}): {e}")
+        if last:
+            out[series_url] = last
+    return out
+
+
+def fill_exhibition_end_dates(c, ph, events):
+    """Run end from the series page, fetched for a new exhibition or once a listing comes within
+    SERIES_REFRESH_DAYS of the stored end. end_date only ever grows."""
+    need = {}
+    for ev in events:
+        if not (em.is_exhibition(ev) and ev.get('series_page') and ev.get('event_url')
+                and (VENUES.get(ev.get('venue_key')) or {}).get('series_end_dates')):
+            continue
+        c.execute(f"SELECT MAX(end_date) FROM events WHERE event_url = {ph} AND event_type = 'exhibition'",
+                  (ev['event_url'],))
+        stored = c.fetchone()[0]
+        stored = str(stored)[:10] if stored else None
+        if stored:
+            refresh_from = (datetime.strptime(stored, '%Y-%m-%d').date()
+                            - timedelta(days=SERIES_REFRESH_DAYS)).isoformat()
+            if (ev.get('start_date') or '') < refresh_from:
+                continue
+        need.setdefault(ev['event_url'], []).append(ev)
+    if not need:
+        return
+    lasts = series_last_dates(list(need))
+    for url, evs in need.items():
+        for ev in evs:
+            if lasts.get(url, '') > str(ev.get('end_date') or ''):
+                ev['end_date'] = lasts[url]
+    print(f"  ✓ Exhibition run ends: {len(lasts)} of {len(need)} series pages read")
+
+
 def expand_multi_night_events(events):
     """Expand a date-range event into one row per night, unless the venue is
     configured to allow genuine multi-day continuous events (allows_multi_day).
@@ -2838,7 +2961,8 @@ def expand_multi_night_events(events):
     for event in events:
         start = event.get('start_date')
         end = event.get('end_date')
-        if start and end and str(end)[:10] != start and not venue_allows_multi_day.get(event.get('venue'), False):
+        if start and end and str(end)[:10] != start and not venue_allows_multi_day.get(event.get('venue'), False) \
+                and not em.is_exhibition(event):
             try:
                 start_d = datetime.strptime(start, '%Y-%m-%d').date()
                 end_d = datetime.strptime(str(end)[:10], '%Y-%m-%d').date()
@@ -2873,7 +2997,7 @@ LAST_CANCEL_CHECK = {}
 
 MATCH_ROW_COLS = ('id', 'name', 'start_date', 'end_date', 'start_time', 'doors_time', 'location', 'ticket_url',
                   'event_url', 'review_status', 'event_status', 'recurring', 'duplicate_of_id', 'venue', 'source',
-                  'cancel_flagged_at')
+                  'cancel_flagged_at', 'event_type')
 
 
 def _load_match_rows(c, venues, since, keys=()):
@@ -2885,8 +3009,9 @@ def _load_match_rows(c, venues, since, keys=()):
     keys = [k for k in keys if k]
     key_clause = f" OR source IN ({', '.join([ph] * len(keys))})" if keys else ''
     c.execute(f'''SELECT {', '.join(MATCH_ROW_COLS)} FROM events
-                  WHERE (venue IN ({', '.join([ph] * len(venues))}){key_clause}) AND start_date >= {ph}''',
-              list(venues) + keys + [since])
+                  WHERE (venue IN ({', '.join([ph] * len(venues))}){key_clause})
+                  AND (start_date >= {ph} OR (event_type = 'exhibition' AND end_date >= {ph}))''',
+              list(venues) + keys + [since, since])
     rows_by_venue = {}
     for r in c.fetchall():
         row = dict(zip(MATCH_ROW_COLS, r))
@@ -3062,7 +3187,8 @@ def leak_report(write=False):
         for i in range(len(group)):
             for j in range(i + 1, len(group)):
                 a, b = group[i], group[j]
-                if a['duplicate_of_id'] == b['id'] or b['duplicate_of_id'] == a['id']:
+                if a['duplicate_of_id'] == b['id'] or b['duplicate_of_id'] == a['id'] \
+                        or em.is_exhibition(a) != em.is_exhibition(b):
                     continue
                 total, parts = em.score(a, b, ctx)
                 if total >= em.REVIEW_AT:
@@ -3166,6 +3292,21 @@ def _apply_update(c, ph, event, row_id, stats):
     print(f"  ↻ Updated #{row_id} ({', '.join(k for k in changes if k not in ('cancel_flagged_at',))}): {label}")
 
 
+def _apply_exhibition_update(c, ph, event, row_id, stats):
+    """A listing of a known exhibition run: end_date only grows; nothing else changes."""
+    row = _row_values(c, ph, row_id, ('start_date', 'end_date'))
+    if row is None:
+        return
+    old = str(row['end_date'] or row['start_date'] or '')[:10]
+    new = max(str(event.get('end_date') or ''), str(event.get('start_date') or ''))[:10]
+    if new <= old:
+        return
+    c.execute(f"UPDATE events SET end_date = {ph} WHERE id = {ph}", (new, row_id))
+    log_change(c, ph, row_id, event.get('venue'), 'end_date', row['end_date'], new)
+    stats['updated'] += 1
+    print(f"  ↻ Exhibition #{row_id} runs through {new}: {event.get('name')}")
+
+
 def log_change(c, ph, event_id, venue, field, old, new):
     """One row per field a scrape changed, for the scrape check."""
     c.execute(f"INSERT INTO event_changes (logged_at, run_id, event_id, venue, field, old_value, new_value) "
@@ -3212,7 +3353,10 @@ def apply_unified(c, ph, events, shadow, auto_approve, stats):
         try:
             decision, target = d['decision'], d['target_id']
             target = int(target) if isinstance(target, int) or (isinstance(target, str) and target.isdigit()) else None
-            if decision in ('update', 'reschedule') and target is not None:
+            if decision == 'update' and target is not None and em.is_exhibition(ev):
+                _apply_exhibition_update(c, ph, ev, target, stats)
+                stats['skipped'] += 1
+            elif decision in ('update', 'reschedule') and target is not None:
                 _apply_update(c, ph, ev, target, stats)
                 stats['skipped'] += 1
             elif decision == 'review':
@@ -3279,7 +3423,7 @@ def save_to_database(events, mode='daily', auto_approve=False):
     auto_approve_map = {v['name']: v.get('auto_approve', False) for v in VENUES.values()}
     today = datetime.now().strftime('%Y-%m-%d')
 
-    events = expand_multi_night_events(normalize_comedy_genre(clean_title_tags(events)))
+    events = expand_multi_night_events(normalize_exhibitions(normalize_comedy_genre(clean_title_tags(events))))
 
     #Current behavior is to filter out past events before saving to DB, but consider revisiting before next year events become common on websites. LLM likely to be used to address.
     before = len(events)
@@ -3309,6 +3453,10 @@ def save_to_database(events, mode='daily', auto_approve=False):
     c.execute('''CREATE TABLE IF NOT EXISTS event_changes (id SERIAL PRIMARY KEY, logged_at TEXT, run_id TEXT,
                  event_id INTEGER, venue TEXT, field TEXT, old_value TEXT, new_value TEXT)''')
 
+    try:
+        fill_exhibition_end_dates(c, ph, events)
+    except Exception as e:
+        print(f"  ⚠ Exhibition run ends not read: {e}")
     legacy_outcomes = [None] * len(events)
     shadow = shadow_decide(c, events)
     unified_active = MATCH_ENGINE == 'unified' and shadow is not None
@@ -3984,8 +4132,8 @@ def archive_past_events(buffer_days=1):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description='Houston Music Events Scraper')
-    parser.add_argument('--mode', choices=['daily', 'weekly', 'onboard'], default='daily',
-                        help='Scrape mode: daily, weekly, or onboard (new venue full scrape)')
+    parser.add_argument('--mode', choices=['daily', 'weekly', 'onboard', 'auto'], default='daily',
+                        help='Scrape mode: daily, weekly, onboard (new venue full scrape), or auto (weekly on Mondays UTC)')
     parser.add_argument('--auto-approve', action='store_true',
                         help='Auto-approve events (use with onboard for trusted venues)')
     parser.add_argument('--venue', type=str, default=None,
@@ -4005,6 +4153,8 @@ if __name__ == "__main__":
     parser.add_argument('--leak-report', action='store_true',
                         help='List active same-day pairs the scorer says are unlinked duplicates (read-only)')
     args = parser.parse_args()
+    if args.mode == 'auto':
+        args.mode = 'weekly' if datetime.utcnow().weekday() == 0 else 'daily'
     if not os.environ.get('ANTHROPIC_API_KEY'):
         print("⚠️  ANTHROPIC_API_KEY not set: extraction defaults to gpt4o-mini, not haiku")
 
@@ -4039,7 +4189,8 @@ if __name__ == "__main__":
     # multi-hour wait defeats the point. SKIP_DELAY bypasses it for any other manual run.
     if not args.dry_run:
         start_run(args.mode, args.group, args.venue)
-    if not os.environ.get('SKIP_DELAY') and not args.dry_run and args.mode != 'onboard':
+    if (not os.environ.get('SKIP_DELAY') and not args.dry_run and args.mode != 'onboard'
+            and args.group != POLITE_GROUP):  # polite runs are long already; they start on time
         import random
         delay_max = 3 * 60 * 60 if args.group == 'afternoon' else 12 * 60 * 60
         delay = random.randint(0, delay_max)
@@ -4075,9 +4226,15 @@ if __name__ == "__main__":
             else:
                 RUN['planned'] = 1
                 VENUE_RUN['started'] = time.time()
-                events, canceled_count = scrape_venue(args.venue, mode=args.mode, llm=args.llm, dry_run=args.dry_run)
+                try:
+                    events, canceled_count = guarded_scrape(args.venue, args.mode, args.llm, args.dry_run)
+                except politeness.VenueSuspended as e:
+                    print(f"⏸ {VENUES[args.venue]['name']}: {e}")
+                    events, canceled_count = None, 0
                 VENUE_RUN['events_read'] = len(events or [])
-                if args.dry_run:
+                if events is None:
+                    pass
+                elif args.dry_run:
                     print(f"\n{'='*60}")
                     print(f"DRY RUN — {len(events)} events extracted, not saved")
                     for e in events:

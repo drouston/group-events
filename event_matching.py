@@ -290,7 +290,70 @@ def _open_review_item(row):
     return row.get('review_status') == 'pending' and row.get('duplicate_of_id') is not None
 
 
+EXHIBITION_GAP_DAYS = 30
+
+
+def is_exhibition(record):
+    return (record or {}).get('event_type') == 'exhibition'
+
+
+def _same_exhibition(ev, row, profile):
+    """Same link or same title, and the listing's date inside the row's run or within
+    EXHIBITION_GAP_DAYS of it (a reopened show months later is a new run)."""
+    links = usable_links(ev, profile)
+    if not ((links and links & usable_links(row, profile))
+            or utils.default_process(ev.get('name') or '') == utils.default_process(row.get('name') or '')):
+        return False
+    d, s = _date(ev.get('start_date')), _date(row.get('start_date'))
+    e = _date(row.get('end_date')) or s
+    if d is None or s is None:
+        return False
+    gap = timedelta(days=EXHIBITION_GAP_DAYS)
+    return s - gap <= d <= e + gap
+
+
+def _decide_exhibitions(idxs, events, rows, profile):
+    """Exhibitions match only exhibition rows, by identity rather than score: a known run is
+    updated (end_date only grows), otherwise inserted. Approved 2026-12-19."""
+    out, claimed, new = {}, {}, []
+    for i in idxs:
+        ev = events[i]
+        d = {'index': i, 'decision': None, 'target_id': None, 'score': None, 'parts': None,
+             'runner_up_id': None, 'runner_up_score': None, 'reason': 'exhibition', 'recurring': None}
+        hits = [r for r in rows if _same_exhibition(ev, r, profile)]
+        live = [r for r in hits if not _rejected(r)]
+        if live:
+            row = max(live, key=lambda r: str(r.get('end_date') or r.get('start_date')))
+            if row['id'] in claimed:
+                d.update(decision='batch_duplicate', target_id=row['id'])
+            else:
+                claimed[row['id']] = i
+                d.update(decision='update', target_id=row['id'])
+        elif hits:
+            d.update(decision='skip_rejected', target_id=hits[0]['id'])
+        else:
+            j = next((j for j in new if _same_exhibition(ev, events[j], profile)), None)
+            if j is not None:
+                d.update(decision='batch_duplicate', target_id=f'new:{j}')
+            else:
+                d.update(decision='insert')
+                new.append(i)
+        out[i] = d
+    return out, claimed
+
+
 def _decide_venue(idxs, events, rows, profile, today):
+    """Exhibitions and everything else are matched separately and never against each other."""
+    ex = [i for i in idxs if is_exhibition(events[i])]
+    out, claimed = _decide_exhibitions(ex, events, [r for r in rows if is_exhibition(r)], profile)
+    shows, c, best_against = _decide_shows([i for i in idxs if i not in out], events,
+                                           [r for r in rows if not is_exhibition(r)], profile, today)
+    out.update(shows)
+    claimed.update(c)
+    return out, claimed, best_against
+
+
+def _decide_shows(idxs, events, rows, profile, today):
     """Decisions for one venue's slice of a batch. Rows are assigned to events by score,
     highest first, so page order never decides which event gets a row."""
     evs = {i: events[i] for i in idxs}
@@ -509,7 +572,7 @@ def missing_rows(active_rows, claimed, best_against, postponement_targets):
     as seen (2026-11-19: a stale row sharing a slot with a live show never got a miss).
     best_against is unused here; postponement routing still uses it."""
     return [r['id'] for r in active_rows
-            if r['id'] not in claimed and r['id'] not in postponement_targets]
+            if r['id'] not in claimed and r['id'] not in postponement_targets and not is_exhibition(r)]
 
 
 # ---------- legacy comparison ----------

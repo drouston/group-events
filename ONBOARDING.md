@@ -17,6 +17,14 @@ Look for the venue's **own** events page first — search `<venue name> Houston 
 
 If there's no viable source at all (WAF-blocked ticketing widget with no venue-owned calendar, stale/incomplete social presence, etc.), **skip the venue** and log it as blocked in [VENUES.md](VENUES.md) rather than forcing a bad source in.
 
+### Review robots.txt (politeness baseline)
+
+Before writing config, run `python3 politeness.py robots <listing url>` and record the result in the venue's VENUES.md notes (date checked, crawl delay, content signals):
+- **Generic agent disallowed from the listing URL:** don't scrape it; look for another source or ask the venue.
+- **Crawl delay:** set `"politeness": {"crawl_delay": N}` on the venue. Add `"daily_page_budget"` for paginated sources (at least `max_pages`; a run that hits the budget errors without saving, so it never cancels shows it didn't read). When pages x delay runs long (the Cultural Events Calendar: 15 pages x 120s ≈ 30 min), also set `"schedule_group": "polite"`, which only the overnight polite cron runs.
+- **Content signals** (Cloudflare's `Content-Signal:` line): `ai-train=no` is fine (we don't train on anything). `ai-input=no` means the page can't go to the LLM: it needs a custom parser or another source. `search=no` or `use=` limits go to the user before onboarding.
+- **No robots.txt** means no stated restrictions; a robots.txt behind a bot check is worth noting, since the pages will be too.
+
 ## 2. Identify the platform pattern
 
 Popular venue platforms recur. Recognize them so you're not solving the same problem from scratch:
