@@ -766,19 +766,15 @@ VENUES = {
         "url": "https://continentalclub.com/austin",
         "city": "Austin",
         "state": "TX",
-        "wait_time": 12,
-        "scroll_count": 3,
+        "timely_calendar_id": "54714987",
+        # Timely tags this room with Houston's name; matching and cancellation go by venue name.
+        "timely_venue_names": {"The Continental Club": "Continental Club Austin"},
+        # Residencies run to 2028.
+        "days_out": 60,
     },
     "cactus_cafe": {
         "name": "Cactus Cafe",
         "url": "https://universityunions.utexas.edu/cactus-cafe",
-        "city": "Austin",
-        "state": "TX",
-        "wait_time": 5,
-    },
-    "the_parish": {
-        "name": "The Parish",
-        "url": "https://parishaustin.com/calendar/",
         "city": "Austin",
         "state": "TX",
         "wait_time": 5,
@@ -842,14 +838,15 @@ VENUES = {
         "paginated": True,
         "next_page_selector": "a.tribe-events-c-nav__next",
         "max_pages": 3,
+        # Some runs got the month grid without its events (~4K chars a page vs ~37K, 2026-12-09/11).
+        "wait_for": "a.tribe-events-calendar-month__calendar-event-title-link",
     },
     "cboys": {
         "name": "C-Boy's Heart & Soul",
         "url": "https://www.cboys.com/calendar",
         "city": "Austin",
         "state": "TX",
-        "wait_time": 12,
-        "scroll_count": 3,
+        "timely_calendar_id": "54714969",
     },
     "cheer_up_charlies": {
         "name": "Cheer Up Charlie's",
@@ -861,6 +858,10 @@ VENUES = {
     "cap_city_comedy": {
         "name": "Cap City Comedy Club",
         "url": "https://www.capcitycomedy.com/calendar",
+        # The page text never names its month and its one month link is the next month's, so
+        # the default page was dated a month late (2026-11/12). Fetch explicit months, labeled.
+        "month_url": "https://www.capcitycomedy.com/calendar?month={month}&year={year}",
+        "months": 2,
         "city": "Austin",
         "state": "TX",
         "wait_time": 5,
@@ -903,11 +904,12 @@ VENUES = {
     },
     "hole_in_the_wall": {
         "name": "Hole in the Wall",
-        "url": "https://www.theholeinthewallaustin.com/shows",
+        # The shows page embeds this Prekindle widget; the widget itself loads directly.
+        "url": "https://www.prekindle.com/organizer-grid-widget-main/id/531433528849134007/",
+        "venue_url": "https://www.theholeinthewallaustin.com/shows",
         "city": "Austin",
         "state": "TX",
-        "wait_time": 12,
-        "scroll_count": 3,
+        "wait_time": 5,
     },
 }
 politeness.configure(VENUES)
@@ -1478,7 +1480,7 @@ def timely_room(item, venue_config):
     title, else the config's default room."""
     tag = (((item.get('taxonomies') or {}).get('taxonomy_venue') or [{}])[0].get('title') or '').strip()
     if tag:
-        return tag
+        return venue_config.get('timely_venue_names', {}).get(tag, tag)
     title = (item.get('title') or '').lower()
     for phrase, room in venue_config.get('timely_title_rooms', {}).items():
         if phrase in title:
@@ -1495,6 +1497,8 @@ def scrape_timely_api(venue_config, mode='daily'):
     state = venue_config.get('state', '')
     
     start_date_utc = int(time_module.time())
+    days_out = venue_config.get('days_out')
+    last_date = (datetime.now() + timedelta(days=days_out)).strftime('%Y-%m-%d') if days_out else None
     events = []
     page = 1
     untagged = 0
@@ -1517,6 +1521,8 @@ def scrape_timely_api(venue_config, mode='daily'):
             items = data.get('data', {}).get('items', [])
             
             for item in items:
+                if last_date and (item.get('start_datetime') or '')[:10] > last_date:
+                    continue
                 venue_name = timely_room(item, venue_config)
                 if not ((item.get('taxonomies') or {}).get('taxonomy_venue') or [{}])[0].get('title'):
                     untagged += 1
@@ -2506,6 +2512,16 @@ def _legacy_cancel(venue_key, events, dry_run):
     return check_canceled_events(venue_key, events)
 
 
+def month_pages(venue):
+    """{url: 'December 2026'} for this month and the next venue['months'] - 1."""
+    now = datetime.now()
+    pages = {}
+    for i in range(venue.get('months', 2)):
+        first = datetime(now.year + (now.month - 1 + i) // 12, (now.month - 1 + i) % 12 + 1, 1)
+        pages[venue['month_url'].format(month=first.month, year=first.year)] = first.strftime('%B %Y')
+    return pages
+
+
 def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
     """Scrape a single venue with hash checking and mode support"""
     venue = VENUES[venue_key]
@@ -2547,7 +2563,8 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
     scroll_count = venue.get('scroll_count', 1)
 
     # Handle paginated venues
-    if venue.get('paginated'):
+    paged = venue.get('paginated') or venue.get('month_url')
+    if paged:
         combined_text = ''
         max_pages = venue.get('max_pages', 10)  # Safety limit, applies per start URL
         next_page_selector = venue.get('next_page_selector', '#moreshowsbtn')
@@ -2557,6 +2574,10 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
         # with its own pagination, and there's no "all genres" URL to fetch instead. Falls
         # back to the single 'url' for venues (like Improv) that just paginate one listing.
         start_urls = venue.get('urls') or [venue['url']]
+        month_labels = {}
+        if venue.get('month_url'):
+            month_labels = month_pages(venue)
+            start_urls = list(month_labels)
         total_pages_fetched = 0
         page_texts = []
 
@@ -2571,12 +2592,17 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
                     debug=debug,
                     scroll_count=scroll_count,
                     load_more_id=venue.get('load_more_id'),
+                    wait_for=venue.get('wait_for'),
                     **trim_options(venue)
                 )
+                if month_labels:
+                    page_text = f"Calendar month: {month_labels[start_url]}\n{page_text}"
                 combined_text += '\n' + page_text
                 page_texts.append(page_text)
                 total_pages_fetched += 1
 
+                if month_labels:
+                    break  # one page per month URL
                 # Look for next page link
                 soup = BeautifulSoup(html, 'html.parser')
                 next_link = soup.select_one(next_page_selector)
@@ -2632,7 +2658,7 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
     else:
         # Paginated: one call per page. Given all pages at once, the model stopped after the
         # first (Improv 21 of 55 listings, Smart Financial 25 of 43, 2026-11-22).
-        events_data = extract_pages(page_texts if venue.get('paginated') else [page_text], venue, llm)
+        events_data = extract_pages(page_texts if paged else [page_text], venue, llm)
 
     events = events_data.get('events', [])
     print(f"  ✓ Found {len(events)} events")

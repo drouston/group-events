@@ -1,7 +1,7 @@
 """Block suspension, crawl delay and daily budget, blank pages and the robots.txt review (SQLite)."""
 import os
 import tempfile
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import politeness as pol
 import universal_scraper as us
@@ -20,7 +20,7 @@ def test_block_suspends_until_resumed():
     assert pol.suspension('v') is None
     assert pol.record_block('v', 'Cloudflare challenge at https://x/') == 'suspended'
     row = pol.suspension('v')
-    assert row and row['review_after'] == (date.today() + timedelta(days=7)).isoformat(), row
+    assert row and row['review_after'] == (datetime.now(timezone.utc).date() + timedelta(days=7)).isoformat(), row
     try:
         pol.check_not_suspended('v')
         assert False, 'should be suspended'
