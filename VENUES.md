@@ -59,7 +59,7 @@ More than one distinct value for the same venue name is a signal that the config
 | Key | Name | City | Platform | Config | Events | Date/Time Capture | URL Capture | Extra Fields | Status | Last Verified |
 |---|---|---|---|---|---|---|---|---|---|---|
 | `secret_group` | The Secret Group | Houston | SpaceCraft (Wix-based) | `scroll_count:12`, `pagination_sentinel:.paginationControls` | 90–96 (varies run to run w/ site churn) | Good — all events dated; times not exposed on source page (`None` for start_time is expected, not a gap) | Good — every event has a distinct Eventbrite `ticket_url` | None captured (no doors/location split on this venue); a few bare month/day dates (Joe List, Feb) mis-inferred to current year instead of next — open bug, not venue-specific | Onboarded | 2026-07-17 |
-| `hotel_lucine` | Hotel Lucine | Galveston | Custom (Wix-adjacent) | `scroll_count:3`, url set to `/events-calendar/list` view | 23 | Good — all events dated; times not exposed on source page | Good — every event links to its own detail page (`event_url`) | None (no doors/location split); event mix includes non-music (yoga/pilates) correctly distinguishable by title | Onboarded | 2026-07-17 |
+| `hotel_lucine` | Hotel Lucine | Galveston | Custom (Wix-adjacent) | `scroll_count:3`, url set to `/events-calendar/list` view | 23 | Good — all events dated; times not exposed on source page | Good — every event links to its own detail page (`event_url`) | None (no doors/location split); event mix includes non-music (yoga/pilates) correctly distinguishable by title | Blocked by Cloudflare since ~2026-11-16 (see Blocked) | 2026-07-17 |
 | `echoes_htx` | Echoes | Houston | Custom (Wix) | none beyond defaults; `url` is the homepage (not `/event-calendar`, which is a dead widget) | 1 (first real event ever captured, 2026-07-28) | Good — dated and timed correctly | Good — unique `event_url` per event | None | Onboarded, fixed and live (see Open Items) | 2026-07-28 |
 | `improv_tx` | Improv Houston | Houston | Custom, shared multi-TX-venue page | `paginated`, `next_page_selector:#moreshowsbtn`, `venue_instruction` (Houston-only filter) | 47 | Good — all dated; multi-night comedian residencies correctly show as `start_date`≠`end_date` ranges (e.g. Luenell 7/17–18) rather than one row per night (expansion happens later, in `save_to_database`) | Good — every event links to its own `improvtx.com` detail/comic page | Multi-night ranges (see above); no doors/location split | Onboarded | 2026-07-15 |
 | `bad_astronaut` | Bad Astronaut Brewing Co. | Houston | Prekindle (scrape source); `venue_url` set to `badastronautbeer.com` (venue's own site, embeds a live Prekindle widget) | `venue_url:https://badastronautbeer.com/` | — | Not yet verified | Not yet verified | Not yet verified | Onboarded | — |
@@ -118,7 +118,7 @@ More than one distinct value for the same venue name is a signal that the config
 | `scoot_inn_austin` | Historic Scoot Inn | Austin | Custom (Live Nation-managed), Ticketmaster-linked | none beyond defaults | 28 | Not yet verified in detail | Good — Ticketmaster links present | None | Onboarded | 2026-08-01 |
 | `vulcan_gas_company` | Vulcan Gas Company | Austin | Custom, mixed per-show ticketing (TicketSauce/DICE/Etix) | none beyond defaults | 18 | Not yet verified in detail | Mixed by design — per-show platform varies, no single dedicated parser fits | None | Onboarded. **URL correction**: `/calendar/` 404s; real listing is on the site root | 2026-08-01 |
 | `broken_spoke` | Broken Spoke | Austin | Wix, no ticketing platform (free/cover shows) | none beyond defaults | 21 (9 past-dated filtered) | Not yet verified in detail | N/A — no ticket links, free/cover shows | None | Onboarded | 2026-08-01 |
-| `cap_city_comedy` | Cap City Comedy Club | Austin | Seat Engine (white-labeled) | none beyond defaults | 38 | Not yet verified in detail | Good — Seat Engine ticket links present | New platform for this codebase — Seat Engine, worth recognizing for future comedy-club onboarding | Onboarded | 2026-08-01 |
+| `cap_city_comedy` | Cap City Comedy Club | Austin | Seat Engine (white-labeled) | `month_url` + `months: 2` (2026-12-01) | 38 | Not yet verified in detail | Good — Seat Engine ticket links present | New platform for this codebase — Seat Engine. 2026-12-01: the default page never names its month, and its only month link is the next month's, so shows were dated a month late (64 December rows, 11-12 to 11-26). Now fetches explicit month URLs, each labeled "Calendar month: …"; dry run 127/127 matched the page on date, time and name | Onboarded | 2026-08-01 |
 | `velveeta_room` | The Velveeta Room | Austin | Wix, Seat Engine ticketing | `scroll_count:3`, `wait_time:8` | 4 | Not yet verified in detail | Good where present | Only captures ~5 upcoming days visible on homepage without deeper "More Shows" pagination — likely an undercount, revisit if a fuller show list is wanted | Onboarded, partial capture | 2026-08-01 |
 | `fallout_theater` | Fallout Theater | Austin | Custom, Eventbrite-linked | none beyond defaults | 22 | Not yet verified in detail | Good — Eventbrite ticket links present. Curl hit a 403 on this domain; Selenium had no trouble | None | Onboarded | 2026-08-01 |
 | `ballroom_29th_street` | 29th Street Ballroom (formerly Spider House Ballroom) | Austin | Custom | none beyond defaults | 56 | Not yet verified in detail | Not yet verified in detail | Venue rebranded from "Spider House Ballroom" — old domains (`spiderhouseaustin.com` dead, `spiderhousecafe.com` squatted/redirects to an unrelated scam page) correctly avoided; `aliases: ["Spider House Ballroom"]` set for cross-source dedup | Onboarded | 2026-08-01 |
@@ -130,10 +130,10 @@ More than one distinct value for the same venue name is a signal that the config
 | Key | Name | Platform | Issue |
 |---|---|---|---|
 | `antones_austin` | Antone's Nightclub | TicketWeb "event-discovery" jQuery fullcalendar widget | Month-view calendar grid, not an infinite-scroll list — only captures whatever's visible in the current month's default view (1 event). Needs real month-by-month click navigation ("Next Month ▶"); the existing `paginated`/`next_page_selector` mechanism only follows real `href`-based links, which this widget doesn't expose the same way |
-| `continental_club_austin` | Continental Club Austin | **Timely** (`events.timely.fun` iframe — same platform as the Houston `continental_club` venue) | The iframe URL exposes a slug (`74avt53i`) that is *not* the numeric `calendarId` the existing `scrape_timely_api` function's API calls require ("The calendarId must be an integer"); the real numeric ID isn't exposed anywhere easily reachable. Confirmed via direct iframe inspection, not a guess. Increasing `wait_time`/`scroll_count` had zero effect (byte-identical output) since the content is genuinely cross-origin, unreachable from the parent page's DOM |
-| `cboys` | C-Boy's Heart & Soul | **Timely** (`events.timely.fun` iframe, calendar slug `r5bk3h1a`) | Same issue as Continental Club Austin above — confirmed via the same iframe inspection |
+| `continental_club_austin` | Continental Club Austin | **Timely** API, `timely_calendar_id` 54714987 (found 2026-12-01) | Unblocked, not yet saved. Dry run 2026-12-01: 144 events in 60 days (`days_out`; the feed runs to 2028), rooms Continental Club Austin 82 / Continental Gallery 62, all timed. Timely tags the main room "The Continental Club", Houston's name, so `timely_venue_names` renames it. Save with onboard mode |
+| `cboys` | C-Boy's Heart & Soul | **Timely** API, `timely_calendar_id` 54714969 (found 2026-12-01) | Unblocked, not yet saved. Dry run 2026-12-01: 85 events through 2027-02-20, all timed; Jade Room shows are named "in The Jade Room: ..." in the title |
 | `white_horse_austin` | White Horse | Wix, embeds a `plugin.eventscalendar.co` cross-origin widget | A different (and not yet supported) Wix events-widget platform from the `secret_group`/`hotel_lucine`/`echoes_htx` pattern already handled elsewhere — content lives entirely inside the iframe, invisible to `driver.page_source` regardless of wait/scroll, same root cause as the already-documented Echoes HTX case |
-| `hole_in_the_wall` | Hole in the Wall | Prekindle (confirmed via footer links: "Secure checkout by Prekindle") | Despite Prekindle being an already-supported platform elsewhere, this venue's `/shows` page renders almost nothing (291 chars) even after `wait_time:12`/`scroll_count:3` — the show listing itself appears to load inside a JS/iframe component not yet identified. Needs the same iframe-inspection treatment as the Timely venues above |
+| `hole_in_the_wall` | Hole in the Wall | Prekindle organizer widget, `url` set to the widget itself (2026-12-01) | Unblocked, not yet saved. Dry run 2026-12-01: 52 events through 2027-02-04, all timed, every event has a Prekindle promo link |
 | `saxon_pub` | Saxon Pub | Custom WordPress, The Events Calendar (tribe-events) — same plugin as Houston's `numbers` | Applied the same `paginated`/`next_page_selector:a.tribe-events-c-nav__next` fix that works for `numbers`; fetched 3 real month-pages (~139K combined chars) but the LLM still only extracted 3 of the visible ~35 events. Not a truncation issue (`char_limit` is 100K, well above what's typically needed) — needs deeper investigation into why extraction undercounts so badly on this specific page structure |
 
 ## Blocked / Not Onboarded
@@ -141,9 +141,11 @@ More than one distinct value for the same venue name is a signal that the config
 | Venue | City | Why blocked |
 |---|---|---|
 | 1810 Ojeman (Eighteen Ten Ojeman) | Houston (Spring Branch) | No viable source. Own site has no calendar (just a Linktree); the only events link goes to an Etix page blocked by an AWS WAF challenge (confirmed blocked for both plain `curl` and headless Selenium); Facebook events are stale; Etix only covers ticketed shows anyway and this venue does free/cover-at-the-door shows most nights. Revisit if they add a real calendar page. |
-| The Parish | Austin | Connection actively reset (`net::ERR_CONNECTION_CLOSED`) for both plain `curl` and headless Selenium — confirmed genuine block, not a curl-specific quirk. Revisit periodically in case the block lifts. |
+| The Parish | Austin | Removed from VENUES 2026-12-01: parishaustin.com now serves gambling spam. Earlier: connection reset for both `curl` and Selenium. |
 | Empire Control Room & Garage | Austin | Not actually bot-blocked — the venue's own DNS is misconfigured behind Cloudflare ("Cloudflare error 1000: DNS points to prohibited IP"), which breaks the site for every visitor, not just scrapers. Nothing to route around; needs the venue to fix their own DNS. |
 | Hotel Vegas | Austin | Genuine Cloudflare bot-challenge wall ("Performing security verification... Enable JavaScript and cookies to continue") even via headless Selenium — confirmed real block, matches the earlier plain-`curl` 403. |
+| Hotel Lucine | Galveston | Onboarded, but behind a Cloudflare challenge since about 2026-11-16 (0 events every run; confirmed 2026-12-01). Still in VENUES; the scraper now logs `BlockedPageError` to venue health. 9 approved rows (to 2027-01-07) go stale until access returns. Outreach notes below. |
+| Levitt Pavilion Arlington | Arlington (DFW) | Cloudflare challenge on every page, including robots.txt (2026-11-30 DFW search). Outreach notes below. |
 | Station Theater | Houston | Squarespace site; shows sell on Crowdwork (`crowdwork.com/v/stationtheater/shows`), which serves a Cloudflare challenge (2026-12-06). |
 | Rockefellers | Houston | Cloudflare challenge on the homepage (2026-12-06). |
 | Walters Downtown | Houston | Site is an empty "Index of /" directory listing (2026-12-06). |
@@ -154,9 +156,132 @@ More than one distinct value for the same venue name is a signal that the config
 | The Good Friend Theater (ComedySportz) | Houston | Not tried yet: Squarespace site with a shows page (`comedysportzhouston.com`). |
 | Ovations Night Club | Houston (Rice Village) | Not tried yet: small site with a Schedule page. |
 
+## Candidate venues (from MATO, 2026-12-05)
+
+Houston accounts on [MATO](https://ma.to/events/houston) that we don't scrape directly. MATO builds its listings from Instagram posts, and its venue slugs are the Instagram handles. The list was gathered by paging through all 14 Houston category pages until no new venues appeared (111 accounts, 13 of which we already scrape), plus a few seen on venue pages. Use MATO as a lead list only: get each venue's events from its own site, never from MATO or other aggregators. "City feed" means the venue has rows in `past_events` from `houcalendar`/`houston_city_calendar` but no dedicated scrape.
+
+Already scraped (skip): hobhouston, whiteoakmh, danelectros, bayoumusiccenter, secretgrouphtx, theriothtx, improvhouston, thedencomedyclub, toyotacenter, warehouselivemidtown, axelradhouston, avantgardenhouston, volcanohouston, docs_houston.
+
+**Music, comedy, performing arts (first targets)**
+
+| Venue | Instagram | Notes |
+|---|---|---|
+| The Hobby Center for the Performing Arts | hobbycenterhou | City feed (4 current, 15 past rows) |
+| Alley Theatre | alleytheatre | City feed |
+| POST Houston | posthtx | City feed (1 past row); concerts at the rooftop/Skylawn |
+| Rockefeller's | rockefellershouston | Live music |
+| Notsuoh | notsuoh314main | Performing arts / music |
+| Bohemeo's | bohemeos | Live music |
+| The Good Friend Theater | goodfriendtheater | Comedy |
+| ComedySportz Houston | comedysportzhou | Comedy |
+| The Riot Conroe | riotconroe | Second Riot location; check whether `riot_comedy`'s site lists it |
+| Collins Lobby Bar | collinslobbybar | Live music |
+| Sunny Coffee at the Flat / The Flat | sunnycoffeeattheflat, theflathouston | Live music, parties |
+| Shell Energy Stadium | shellenergystadium | City feed; mostly sports |
+| Avenida Houston | avenidahouston | Seen on a venue page only; free holiday concerts |
+| Fabian's | fabians_htx | Seen on a venue page only |
+
+**Bars, clubs, beer gardens**
+
+| Venue | Instagram | Notes |
+|---|---|---|
+| Cry Baby | crybabyhtx | Parties |
+| Mamajuana Cafe | mamajuanacafehouston | Parties |
+| NOTO Houston | notohouston | Parties |
+| Off The Record | offtherecordhouston | Parties |
+| Porky's Backyard | porkys_backyard | Parties |
+| Rabbits Got the Gun | rabbitsgotthegunhtx | Parties |
+| Reset Rooftop Lounge | resethtx | Parties |
+| Social Junkie | socialjunkiehtx | Parties |
+| Stampede Houston | stampedehouston | Parties |
+| Sugar Room | sugarroomhtx | Parties |
+| Sunset Rooftop Lounge | sunsethouston | Parties |
+| Trash Panda Drinking Club | trashpandadrinkingclub | Parties |
+| Heights Bier Garten | heightsbiergarten | Sports viewing |
+| Pour Behavior | pourbehaviortx | Sports viewing |
+| Shay McElroy's Irish Pub | shaymcelroypub | Sports viewing |
+| Social Beer Garden HTX | socialbeergardenhtx | Sports viewing |
+| Saint Arnold Brewing Company | saintarnoldbrewing | Sports, events |
+| McIntyre's Heights | mcintyresheights | Food and drink |
+| Moon Tower Inn | moontowerinn | Food and drink |
+| Maya Lounge | mayalounge.htx | Food and drink |
+| The Marigold Club | marigoldclubhtx | Food and drink |
+
+**Museums, parks, arts, civic** (mostly not music; many already reach us through the city feeds)
+
+| Venue | Instagram | Notes |
+|---|---|---|
+| Discovery Green | discoverygreen | City feed; free concerts |
+| Levy Park | levyparkhouston | Free events |
+| Evelyn's Park | evelynspark | Free events |
+| The Menil Collection | menilcollection | City feed |
+| Rothko Chapel | rothko_chapel | Talks, some concerts |
+| Contemporary Arts Museum Houston | camhouston | City feed |
+| Moody Center for the Arts (Rice) | themoodyarts | Visual arts |
+| Blaffer Art Museum | blafferartmuseum | City feed |
+| Art League Houston | artleaguehouston | Community |
+| HMAAC | houstonmaac | Visual arts |
+| Houston Center for Contemporary Craft | crafthouston | City feed |
+| Sabine / Silver / Winter Street Studios | sabinestreetstudiosartists, silverstreetartists, winterstreetstudiosartists | City feed (Sabine, Silver) |
+| SANMAN Studios | sanmanstudios | Visual arts |
+| Houston Museum of Natural Science | hmns | City feed |
+| The Health Museum | thehealthmuseum | City feed |
+| Houston Zoo | houstonzoo | City feed |
+| Children's Museum Houston | childrensmuseumhouston | Kids |
+| Space Center Houston | spacecenterhou | Kids |
+| Lone Star Flight Museum | lonestarflightmuseum | Kids |
+| National Museum of Funeral History | funeralmuseum | Community |
+| Downtown Aquarium | aquariumhouston | Kids |
+| Houston Arboretum | houstonarboretum | Workshops |
+| Houston Botanic Garden | houstonbotanic | Kids |
+| Houston Public Library / Spring Branch-Memorial Library | houstonpubliclibrary, springbranchmemoriallibrary | City feed |
+| The Galleria / Willowbrook Mall / Sugar Land Town Square | houstongalleria, willowbrookmall, sl_townsquare | Retail events |
+| Autry Park / Camden Park | autrypark, camdenparkwestchase | Markets, kids |
+
+**Restaurants, cafes, shops, organizers** (low priority for a music calendar)
+
+13celsius, abouzyhtx, bestregardshou, bludornhtx, brasilhouston, brasserie19, cambriancoffee, casakenjihtx, cocodyrestaurant, cuchararestaurant, doveshtx, fegesbbq, lasperrascafe, lyricmarket, mchughtea, montrosecheeseandwine, norinorihtx, popfancydessertbar, beringshardware, blueleafhouston, coralsword, craftexinc, donovanandrebecca, doshihouse, dromgoolespens, fadeddecade, forwardtimes, fourcirclestudio, htxclay, secondstudentswoodway, shopgenara, sundaypress, fullgrindtexas.
+
+**Not candidates:** aggregator and influencer accounts that MATO treats as venues: quehacerenhoustontx, mygayhouston, visit_houston, livenationhouston, flyguyhouston, chef_hugo65.
+
+## Candidate venues (from houstonliveconcerts.com, 2026-12-21)
+
+Venues in the venue filter of [Houston Live](https://houstonliveconcerts.com) (aggregator, 353 shows Dec '26 to Oct '27, rock/metal/punk focus, Cloudflare check that the scraper's Selenium passes) that we don't scrape. Lead list only, same rule as MATO. Its listings link to Facebook events, promoter sites (heavymetalmarket.org), another aggregator (wherethemusicsplaying.com) and band submissions ("Submit a Show"), which is how it lists 1810 Ojeman without a venue calendar.
+
+Already covered: 713 Music Hall, Bad Astronaut, Bayou Music Center, Continental Club, Shoeshine Charley's Big Top Lounge, Cynthia Woods Mitchell Pavilion, Dan Electro's, Dosey Doe, Heights Theater, House of Blues (incl. Foundation Room), NRG Stadium (Reliant Park), Numbers, Scout Bar, Shady Acres, Smart Financial, The End, The Secret Group, Toyota Center, Warehouse Live, White Oak (incl. Lawn). Blocked: 1810 Ojeman (see above).
+
+| Venue | Area | Notes |
+|---|---|---|
+| BFE Rock Club | Houston | Rock/metal club |
+| Cooter Brown's | Houston | |
+| Da Houze Bar | Houston | |
+| Ductwork | Houston | |
+| El Social | Houston | |
+| Shamrock Inn | Houston | |
+| The Kickback Bar | Houston | |
+| 2-A-Day Sports Bar | Houston | |
+| Texas Rodeo Saloon | Houston | Country |
+| Sawyer Park Icehouse | Houston | |
+| 19th Hole | Spring | |
+| Texas Hideout | Spring | |
+| The Wildcatter Saloon | Katy | Country |
+| Central Green Park (Willow Fork) | Katy | Outdoor/free concerts |
+| Jackie's Bar & Grill | Kemah | |
+| The Hobby Center for the Performing Arts | Houston | Also on the MATO list |
+| The Post (Downtown Houston) | Houston | POST Houston on the MATO list |
+| The Paramount Theatre | Houston | |
+| The Moran CITYCENTRE | Houston | |
+| Daikin Park | Houston | Astros stadium; occasional stadium concerts |
+| The Annex at St. Andrew's Presbyterian Church | Houston | |
+
 ---
 
 ## Open items
+
+- **Bot-check outreach (2026-12-01): Hotel Lucine, Levitt Pavilion Arlington.** `scrape_page` raises `BlockedPageError` when a page is Cloudflare's challenge (`_cf_chl_opt` in the HTML). The run is logged as an error on venue health and the LLM is skipped. We don't route around these, so access has to come from the venue.
+  - **Option 2: let our scraper through.** Ask the venue, or the web vendor that manages their Cloudflare (Hotel Lucine's robots.txt names Cendyn CMS), for a WAF skip rule on the events page. It would match a secret request header (simplest; we'd send it only to that domain, via CDP `Network.setExtraHTTPHeaders`) or a static egress IP (needs Railway static outbound IPs; check whether they're shared before relying on one). Hotel Lucine's robots.txt doesn't disallow `/events-calendar/list`, which helps the request but isn't permission to get past the check. Nothing built yet.
+  - **Option 3: a feed.** Ask for an ICS or Google Calendar URL; it plugs into `ical_url` with no new code (see `wolfsmiths`). Also worth checking: whether the venue sells through its own ticketing backend (Prekindle, Ticketweb, etc.) that isn't behind the check.
+  - Hotel Vegas (Austin) is in the same position and could get the same request.
 
 - **Cactus Cafe recurring-class extraction bug (2026-08-01, needs manual cleanup).** The venue's page listed a recurring "Beginner Two Step Lessons followed by Ori Moore & The Lonesome Rangers" class; the LLM extracted it as a single event with a wide `start_date`/`end_date` span (roughly Aug 1–27), and `expand_multi_night_events` — designed for genuine multi-night residencies — dutifully split it into **27 separate daily `pending` rows**, one per date in the range, each with `end_date: NULL`. This is a real recurring-weekly-class misread, not a 27-night residency. All rows landed as `pending` (not approved/visible), so nothing reached the public calendar, but they need manual rejection/cleanup in the dashboard before approving the rest of Cactus Cafe's real 9 one-off events. Root cause (LLM reading a recurring-schedule notation as one long date range) isn't fixed at the extraction level yet — same general class of risk as the year-rollover bug below, just triggered by range-width instead of year-inference.
 - **Year-rollover bug** (bare `month/day` dates defaulting to current year instead of rolling to next year when already past) — seen on `secret_group`, likely affects any venue whose page omits an explicit year. Not fixed yet, per explicit decision to leave as-is for now.
