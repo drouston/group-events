@@ -212,6 +212,19 @@ def test_normalize_exhibitions():
     assert us.expand_multi_night_events([long_run]) == [long_run]       # never split or flagged
 
 
+def test_overnight_show_stays_one_row():
+    """A show running past midnight is one row; a real two-night run still expands."""
+    v = next(iter(us.VENUES.values()))['name']
+    ev = lambda st, et, end='2027-01-23': dict(name='S', venue=v, start_date='2027-01-22', end_date=end,
+                                               start_time=st, end_time=et)
+    for st, et in (('20:00', '02:00'), ('20:00', '00:00'), ('23:55', '01:55')):
+        out = us.expand_multi_night_events([ev(st, et)])
+        assert len(out) == 1 and out[0]['start_date'] == '2027-01-22' and not out[0]['end_date'], (st, et, out)
+    assert len(us.expand_multi_night_events([ev('20:00', '23:00')])) == 2
+    assert len(us.expand_multi_night_events([ev('20:00', None)])) == 2
+    assert len(us.expand_multi_night_events([ev('20:00', '02:00', end='2027-01-24')])) == 3
+
+
 def test_flagged_rows_skip_unchanged_page_check():
     """An unchanged page is read again while the venue has a row flagged as possibly canceled."""
     class Keep:
@@ -233,7 +246,7 @@ def test_flagged_rows_skip_unchanged_page_check():
 
 
 if __name__ == '__main__':
-    for t in (test_flagged_rows_skip_unchanged_page_check, test_update_reschedule_insert, test_review_links_and_cancellation_two_misses, test_canceled_row_reactivates,
+    for t in (test_overnight_show_stays_one_row, test_flagged_rows_skip_unchanged_page_check, test_update_reschedule_insert, test_review_links_and_cancellation_two_misses, test_canceled_row_reactivates,
               test_cancellation_per_event_venue, test_end_date_null_clears_absent_keeps,
               test_exhibition_one_row_end_only_grows, test_show_never_matches_exhibition_and_exhibition_never_canceled,
               test_exhibition_rejected_and_reopened, test_normalize_exhibitions):

@@ -3061,6 +3061,20 @@ def fill_exhibition_end_dates(c, ph, events):
     print(f"  ✓ Exhibition run ends: {len(lasts)} of {len(need)} series pages read")
 
 
+def is_overnight_show(event):
+    """A next-day end date with an end time before the start time is one show past midnight
+    (8 PM - 2 AM), not two nights (Dan Electro's, Texas Rodeo Saloon, Jackie's NYE)."""
+    start, end = event.get('start_date'), event.get('end_date')
+    start_t, end_t = em._minutes(event.get('start_time')), em._minutes(event.get('end_time'))
+    if not (start and end) or start_t is None or end_t is None or end_t >= start_t:
+        return False
+    try:
+        nights = (datetime.strptime(str(end)[:10], '%Y-%m-%d') - datetime.strptime(start, '%Y-%m-%d')).days
+    except ValueError:
+        return False
+    return nights == 1
+
+
 def expand_multi_night_events(events):
     """Expand a date-range event into one row per night, unless the venue is
     configured to allow genuine multi-day continuous events (allows_multi_day).
@@ -3073,6 +3087,8 @@ def expand_multi_night_events(events):
     venue_allows_multi_day = {v['name']: v.get('allows_multi_day', False) for v in VENUES.values()}
     expanded = []
     for event in events:
+        if is_overnight_show(event):
+            event['end_date'] = None
         start = event.get('start_date')
         end = event.get('end_date')
         if start and end and str(end)[:10] != start and not venue_allows_multi_day.get(event.get('venue'), False) \
