@@ -212,8 +212,28 @@ def test_normalize_exhibitions():
     assert us.expand_multi_night_events([long_run]) == [long_run]       # never split or flagged
 
 
+def test_flagged_rows_skip_unchanged_page_check():
+    """An unchanged page is read again while the venue has a row flagged as possibly canceled."""
+    class Keep:
+        def __init__(self, conn): self.conn = conn
+        def cursor(self): return self.conn.cursor()
+        def close(self): pass
+    conn, c = db()
+    real = us.get_db_connection
+    us.get_db_connection = lambda: Keep(conn)
+    try:
+        rid = add(c, 'Friday Night', D1, '21:00', link='https://v/1')
+        assert not us.has_flagged_rows(KEY)
+        c.execute("UPDATE events SET cancel_flagged_at = '2026-12-21T08:00:00' WHERE id = ?", (rid,))
+        assert us.has_flagged_rows(KEY)
+        c.execute("UPDATE events SET event_status = 'canceled' WHERE id = ?", (rid,))
+        assert not us.has_flagged_rows(KEY)
+    finally:
+        us.get_db_connection = real
+
+
 if __name__ == '__main__':
-    for t in (test_update_reschedule_insert, test_review_links_and_cancellation_two_misses, test_canceled_row_reactivates,
+    for t in (test_flagged_rows_skip_unchanged_page_check, test_update_reschedule_insert, test_review_links_and_cancellation_two_misses, test_canceled_row_reactivates,
               test_cancellation_per_event_venue, test_end_date_null_clears_absent_keeps,
               test_exhibition_one_row_end_only_grows, test_show_never_matches_exhibition_and_exhibition_never_canceled,
               test_exhibition_rejected_and_reopened, test_normalize_exhibitions):

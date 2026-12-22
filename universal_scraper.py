@@ -708,6 +708,44 @@ VENUES = {
         "state": "TX",
         "wait_time": 5,
     },
+    "ductwork": {
+        "name": "Ductwork Houston",
+        "aliases": ["Ductwork"],
+        "url": "https://ductworkhouston.com/events",
+        # Upcoming list loads 20 at a time; its trigger is the last section's (the first is "This week").
+        "pagination_sentinel": "main section:last-of-type div.h-24.absolute",
+        "scroll_count": 4,
+        "venue_url": "https://ductworkhouston.com/events",
+        "city": "Houston",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "bfe_rock_club": {
+        "name": "BFE Rock Club",
+        "url": "https://bferockclub.com/shows",
+        "venue_url": "https://bferockclub.com/",
+        "city": "Houston",
+        "state": "TX",
+        "wait_time": 5,
+        "politeness": {"crawl_delay": 10},
+    },
+    "texas_rodeo_saloon": {
+        "name": "Texas Rodeo Saloon",
+        # Ticket Tailor box office: every show the site lists, with times and per-show links.
+        "url": "https://www.tickettailor.com/events/texasrodeosaloon1",
+        "venue_url": "https://texasrodeosaloon.com/",
+        "city": "Katy",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "jackies_kemah": {
+        "name": "Jackie's Bar & Grill",
+        "url": "https://jackiesbarandgrill.com/kemah-jackie-s-bar-and-grill-events",
+        "venue_url": "https://jackiesbarandgrill.com/",
+        "city": "Kemah",
+        "state": "TX",
+        "wait_time": 5,
+    },
     "nine_pm": {
         "name": "9PM Music Venue",
         "auto_approve": True,  # eligible on venue health 2026-12-10
@@ -1258,8 +1296,10 @@ def _open_driver(trim_hidden_text=False, load_timeout=None):
 
 def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None, pagination_sentinel=None,
                 trim_duplicate_text=False, trim_hidden_text=False, wait_for=None, keep_header_tags=False,
-                load_timeout=None):
-    """Scrape a page using Selenium. The trim flags are page_trim's steps (see trim_options)."""
+                load_timeout=None, click_next=None, max_pages=1):
+    """Scrape a page using Selenium. The trim flags are page_trim's steps (see trim_options).
+    click_next: a next-page link selector clicked in this same browser session (pages that only
+    load with the session's cookies); returns ([page texts], last html) instead of (text, html)."""
     print(f"Fetching {url}...")
     politeness.before_fetch(url)
     driver, service = _open_driver(trim_hidden_text, load_timeout)
@@ -1309,30 +1349,60 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
                 except:
                     break
 
-        if trim_hidden_text:
-            marked, width = driver.execute_script(page_trim.MARK_HIDDEN_JS)
-            print(f"  [trim] {marked} hidden elements at width {width}")
-        html = driver.page_source
-        challenge = is_bot_challenge(html)
-        if challenge:
-            raise BlockedPageError(f"{challenge} challenge at {url}")
-        if is_blank_page(html):
-            raise BlockedPageError(f"Blank page at {url}")
+        def read_page(page_url):
+            if trim_hidden_text:
+                marked, width = driver.execute_script(page_trim.MARK_HIDDEN_JS)
+                print(f"  [trim] {marked} hidden elements at width {width}")
+            html = driver.page_source
+            challenge = is_bot_challenge(html)
+            if challenge:
+                raise BlockedPageError(f"{challenge} challenge at {page_url}")
+            if is_blank_page(html):
+                raise BlockedPageError(f"Blank page at {page_url}")
 
-        if debug:
-            filename = url.split('//')[-1].replace('/', '_') + '.html'
-            with open(filename, 'w', encoding='utf-8') as f:
-                f.write(html)
-            print(f"Saved debug HTML to {filename}")
-        
-        page_text = html_to_text(html, url, drop_hidden=trim_hidden_text, dedupe=trim_duplicate_text,
-                                 keep_header_tags=keep_header_tags)
+            if debug:
+                filename = page_url.split('//')[-1].replace('/', '_') + '.html'
+                with open(filename, 'w', encoding='utf-8') as f:
+                    f.write(html)
+                print(f"Saved debug HTML to {filename}")
 
-        print(f"Extracted {len(page_text)} characters")
-        VENUE_RUN['page_chars'] = VENUE_RUN.get('page_chars', 0) + len(page_text)
-        print(f"HTML length: {len(html)} characters")  # Show raw HTML size
+            page_text = html_to_text(html, page_url, drop_hidden=trim_hidden_text, dedupe=trim_duplicate_text,
+                                     keep_header_tags=keep_header_tags)
 
-        return page_text, html  # Return both
+            print(f"Extracted {len(page_text)} characters")
+            VENUE_RUN['page_chars'] = VENUE_RUN.get('page_chars', 0) + len(page_text)
+            print(f"HTML length: {len(html)} characters")  # Show raw HTML size
+            return page_text, html
+
+        page_text, html = read_page(url)
+        if not click_next:
+            return page_text, html  # Return both
+
+        texts, visited = [page_text], {url}
+        while len(texts) < max_pages:
+            from selenium.webdriver.common.by import By
+            links = driver.find_elements(By.CSS_SELECTOR, click_next)
+            if not links:
+                break
+            next_url = urljoin(driver.current_url, links[0].get_attribute('href') or '')
+            if next_url in visited:
+                break
+            visited.add(next_url)
+            politeness.before_fetch(next_url)
+            before = driver.execute_script("return document.body.innerText")
+            driver.execute_script("arguments[0].click();", links[0])
+            # The next page has loaded once the page text changes; a click that changes nothing
+            # fails the run rather than saving a partial read (missing shows would be canceled).
+            deadline = time.time() + 20
+            while driver.execute_script("return document.body.innerText") == before:
+                if time.time() > deadline:
+                    raise RuntimeError(f"Page {len(texts) + 1} did not load after clicking {click_next}")
+                time.sleep(0.5)
+            time.sleep(wait_time)
+            print(f"  Page {len(texts) + 1} (same session): {next_url}")
+            page_text, html = read_page(next_url)
+            texts.append(page_text)
+        return texts, html
 
     finally:
         _shutdown_driver(driver, service)
@@ -2582,6 +2652,22 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
         page_texts = []
 
         for start_url in start_urls:
+            if venue.get('same_session'):
+                # Next pages only load inside the session that opened the first one (See Tickets).
+                texts, html = scrape_page(
+                    start_url,
+                    wait_time=venue.get('wait_time', 3),
+                    debug=debug,
+                    scroll_count=scroll_count,
+                    wait_for=venue.get('wait_for'),
+                    click_next=next_page_selector,
+                    max_pages=max_pages,
+                    **trim_options(venue)
+                )
+                page_texts.extend(texts)
+                combined_text += '\n' + '\n'.join(texts)
+                total_pages_fetched += len(texts)
+                continue
             current_url = start_url
             page_num = 1
             while current_url and page_num <= max_pages:
@@ -2634,9 +2720,11 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
     content_hash = get_content_hash(page_text)
     stored_hash = get_stored_hash(venue_key)
     if mode != 'onboard' and content_hash == stored_hash:
-        print(f"  ↷ No changes detected, skipping LLM")
-        VENUE_RUN['skipped_unchanged'] = True
-        return [], 0
+        if not has_flagged_rows(venue_key):
+            print(f"  ↷ No changes detected, skipping LLM")
+            VENUE_RUN['skipped_unchanged'] = True
+            return [], 0
+        print(f"  ↻ Page unchanged, but events are flagged as possibly canceled: reading it again")
     print(f"  ✓ Content changed, processing with LLM")
 
     print(f"  ✓ Content changed, processing with LLM")
@@ -3393,6 +3481,26 @@ def apply_unified(c, ph, events, shadow, auto_approve, stats):
                 stats['skipped'] += 1
         except Exception as e:
             print(f"  ✗ Unified write failed for {ev.get('name')}: {e}")
+
+
+def has_flagged_rows(venue_key):
+    """Whether the venue has active future rows flagged as possibly canceled. Their second miss
+    needs a read, so the unchanged-page skip doesn't apply."""
+    venue = VENUES[venue_key]
+    if MATCH_ENGINE != 'unified' or is_aggregator(venue) or is_city_calendar(venue_key):
+        return False
+    names = [venue['name']] + list(venue.get('sub_venues') or [])
+    ph = '%s' if DATABASE_URL else '?'
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute(f'''SELECT 1 FROM events WHERE venue IN ({', '.join([ph] * len(names))})
+                      AND cancel_flagged_at IS NOT NULL AND start_date >= {ph}
+                      AND review_status IN ('pending', 'approved') AND event_status != 'canceled' ''',
+                  names + [datetime.now().date().isoformat()])
+        return c.fetchone() is not None
+    finally:
+        conn.close()
 
 
 def cancel_unified(c, ph, events, shadow):

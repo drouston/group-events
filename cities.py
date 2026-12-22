@@ -2,6 +2,6 @@
 
 # Grouped by metro area: Houston/Woodlands/Sugar Land/Galveston are all "Houston" for now.
 HOST_CITY_GROUPS = {
-    'houeventlist.com': ['Houston', 'The Woodlands', 'Sugar Land', 'Galveston', 'Humble', 'Tomball'],
+    'houeventlist.com': ['Houston', 'The Woodlands', 'Sugar Land', 'Galveston', 'Humble', 'Tomball', 'Katy', 'Kemah'],
     'atxeventlist.com': ['Austin'],
 }
