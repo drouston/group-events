@@ -734,6 +734,7 @@ VENUES = {
         # Ticket Tailor box office: every show the site lists, with times and per-show links.
         "url": "https://www.tickettailor.com/events/texasrodeosaloon1",
         "venue_url": "https://texasrodeosaloon.com/",
+        "schedule_group": "local",  # Cloudflare blocks Railway; scraped from a Mac (see LOCAL_GROUP)
         "city": "Katy",
         "state": "TX",
         "wait_time": 5,
