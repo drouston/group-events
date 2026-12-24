@@ -8,7 +8,7 @@ import html as html_lib
 import json
 import re
 from datetime import date, datetime
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
@@ -18,9 +18,6 @@ STATUSES = {'eventcancelled': 'canceled', 'eventcanceled': 'canceled', 'eventpos
             'eventrescheduled': 'scheduled', 'eventscheduled': 'scheduled', 'eventmovedonline': 'scheduled'}
 TYPE_HINTS = {'comedyevent': 'comedy', 'musicevent': 'music', 'theaterevent': 'performing_arts',
               'danceevent': 'performing_arts', 'sportsevent': 'sports', 'visualartsevent': 'arts'}
-# Page show links missing from the markup above this share mean it's stale: read the page instead.
-# Not zero: a page can keep links for days already past, which the markup drops.
-MAX_MISSING_SHARE = 0.2
 
 
 def _types(obj):
@@ -158,29 +155,3 @@ def read_events(page_html, venue, page_url, today=None):
                 seen.add(key)
                 events.append(ev)
     return events
-
-
-def missing_page_links(page_html, events, page_url):
-    """(page links of the markup's own link shape that the markup lacks, page links of that shape).
-    The shape is each markup link's host and path minus its last segment (e.g. /shows/)."""
-    marked = {u for e in events for u in (e['ticket_url'], e['event_url']) if u}
-    shapes = {(urlparse(u).netloc, urlparse(u).path.rsplit('/', 1)[0] + '/') for u in marked}
-    soup = BeautifulSoup(page_html, 'html.parser')
-    on_page = set()
-    for a in soup.find_all('a', href=True):
-        u = urljoin(page_url, a['href'].strip())
-        p = urlparse(u)
-        if (p.netloc, p.path.rsplit('/', 1)[0] + '/') in shapes and p.path.rsplit('/', 1)[-1]:
-            on_page.add(u.split('#')[0])
-    return sorted(on_page - marked), on_page
-
-
-def usable(page_html, events, page_url):
-    """(ok, note): False when the markup has no events or misses too many of the page's show links."""
-    if not events:
-        return False, 'no upcoming events in JSON-LD'
-    missing, on_page = missing_page_links(page_html, events, page_url)
-    note = f'{len(events)} events; page show links {len(on_page)}, missing from markup {len(missing)}'
-    if missing:
-        note += f' (e.g. {", ".join(missing[:3])})'
-    return len(missing) <= MAX_MISSING_SHARE * len(on_page), note

@@ -147,6 +147,9 @@ VENUES = {
         "wait_time": 5
     },
     "713_music_hall": {
+        # Live Nation site: JSON-LD has every show with its time and Ticketmaster link (2026-12-24).
+        "jsonld_events": True,
+        "jsonld_url_field": "ticket_url",
         "auto_approve": True,  # eligible on venue health 2026-11-17
         "name": "713 Music Hall",
         "url": "https://www.713musichall.com/shows",
@@ -238,6 +241,9 @@ VENUES = {
         "allows_multi_day": True,
     },
     "bayou_music_center": {
+        # Live Nation site: JSON-LD has every show with its time and Ticketmaster link (2026-12-24).
+        "jsonld_events": True,
+        "jsonld_url_field": "ticket_url",
         "name": "Bayou Music Center",
         "auto_approve": True,  # eligible on venue health 2026-12-15
         "url": "https://www.bayoumusiccenter.com/shows",
@@ -634,6 +640,9 @@ VENUES = {
         "wait_time": 5,
     },
     "main_street_crossing": {
+        # JSON-LD has every show with its time (2026-12-24); its links are artist pages shared across
+        # nights, so they stay evidence, not keys.
+        "jsonld_events": True,
         "name": "Main Street Crossing",
         "url": "https://mainstreetcrossing.com/buy-tickets/",
         "venue_url": "https://mainstreetcrossing.com/",
@@ -654,6 +663,8 @@ VENUES = {
         "wait_time": 5,
     },
     "the_end": {
+        # JSON-LD has every show with its time, show page and FlikTix link (2026-12-24).
+        "jsonld_events": True,
         "name": "The End",
         "auto_approve": True,  # eligible on venue health 2026-12-15
         "aliases": ["The End HTX"],
@@ -773,6 +784,9 @@ VENUES = {
         "wait_time": 5,
     },
     "stubbs_austin": {
+        # Live Nation site: JSON-LD has every show with its time and Ticketmaster link (2026-12-24).
+        "jsonld_events": True,
+        "jsonld_url_field": "ticket_url",
         "name": "Stubb's Bar-B-Q",
         "auto_approve": True,  # eligible on venue health 2026-12-15
         "url": "https://stubbsaustin.com/concert-calendar/",
@@ -841,6 +855,9 @@ VENUES = {
         "wait_time": 5,
     },
     "scoot_inn_austin": {
+        # Live Nation site: JSON-LD has every show with its time and Ticketmaster link (2026-12-24).
+        "jsonld_events": True,
+        "jsonld_url_field": "ticket_url",
         "name": "Historic Scoot Inn",
         "url": "https://scootinnaustin.com/shows/",
         "city": "Austin",
@@ -1662,29 +1679,81 @@ def scrape_timely_api(venue_config, mode='daily'):
     print(f"  ✓ Fetched {len(events)} events from Timely API ({untagged} with no venue tag)")
     return events
 
+def fetch_venue_page(venue, debug=False):
+    """(page text, html) of a single-page venue, with its page-read settings."""
+    return scrape_page(venue['url'], wait_time=venue.get('wait_time', 3), debug=debug,
+                       scroll_count=venue.get('scroll_count', 1), load_more_id=venue.get('load_more_id'),
+                       pagination_sentinel=venue.get('pagination_sentinel'), wait_for=venue.get('wait_for'),
+                       **trim_options(venue))
+
+
 def scrape_jsonld_venue(venue_key, venue_config):
-    """Events from the page's schema.org JSON-LD, or None when the markup is missing or stale
-    (the caller then reads the page with the LLM)."""
+    """(events from the page's schema.org JSON-LD, the fetched page). Events are None when the read
+    looks bad; the page is None for paged venues, whose page read fetches other URLs."""
     url = venue_config['url']
-    _, html = scrape_page(url, wait_time=venue_config.get('wait_time', 3),
-                          scroll_count=venue_config.get('scroll_count', 1))
+    page = fetch_venue_page(venue_config)
+    html = page[1]
+    if venue_config.get('paginated') or venue_config.get('month_url') or venue_config.get('urls'):
+        page = None
     events = jsonld_events.read_events(html, venue_config, url)
-    ok, note = jsonld_events.usable(html, events, url)
-    print(f"  {'✓' if ok else '⚠'} JSON-LD: {note}")
-    if not ok:
-        return None
     for event in events:
         event.update(venue=venue_config['name'], venue_url=venue_config.get('venue_url') or url,
-                     city=venue_config.get('city', ''), state=venue_config.get('state', ''))
+                     city=venue_config.get('city', ''), state=venue_config.get('state', ''), venue_key=venue_key)
         for field, trust in venue_config.get('link_trust', {}).items():
             if trust == 'drop':
                 event[field] = None
+    problem = jsonld_problem(venue_key, venue_config, events)
+    if problem:
+        print(f"  ⚠ JSON-LD read not used: {problem}")
+        return None, page
     classify_event_types(events)
     for event in events:
         event['visible'] = event.get('event_type') in VISIBLE_TYPES
     statuses = Counter(e['event_status'] for e in events if e['event_status'] != 'scheduled')
     print(f"  ✓ Read {len(events)} events from JSON-LD" + (f" ({dict(statuses)})" if statuses else ''))
-    return events
+    return events, page
+
+
+# A JSON-LD read under this share of the venue's 30-day median read is short (scrape_check's rule).
+JSONLD_SHORT_SHARE = 0.5
+JSONLD_MIN_MEDIAN = 6
+
+
+def jsonld_problem(venue_key, venue_config, events):
+    """Why a JSON-LD read shouldn't be used: empty, short against recent reads, or missing more of
+    the venue's active rows than the cancellation cap allows. None when it's fine or can't be checked."""
+    if not events:
+        return 'no upcoming events in the markup'
+    if not DATABASE_URL:
+        return None
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        c.execute("""SELECT total_scraped FROM scrape_stats WHERE venue = %s AND total_scraped > 0
+                     AND scrape_date >= %s AND error IS NULL AND skipped_unchanged IS NOT TRUE""",
+                  (venue_config['name'], (datetime.now() - timedelta(days=30)).date().isoformat()))
+        base = [r[0] for r in c.fetchall()]
+        if len(base) >= 3:
+            med = sorted(base)[len(base) // 2]
+            if med >= JSONLD_MIN_MEDIAN and len(events) < med * JSONLD_SHORT_SHARE:
+                return f'short read: {len(events)} events, usually {med}'
+        since = (datetime.now().date() - timedelta(days=em.HISTORY_DAYS + 1)).isoformat()
+        rows_by_venue = _load_match_rows(c, {venue_config['name']}, since, {venue_key})
+        decisions, claimed, best_against, _ = em.decide_batch(events, rows_by_venue, VENUES)
+        today = datetime.now().date().isoformat()
+        active = [r for r in rows_by_venue.get(venue_config['name'], []) if r['start_date'] >= today
+                  and r['review_status'] in ('pending', 'approved') and r['event_status'] != 'canceled']
+        postponed = {d['target_id'] for d in decisions if d.get('reason') == 'possible_postponement'}
+        missing = em.missing_rows(active, claimed, best_against, postponed)
+        cap = max(3, int(len(active) * 0.3))
+        if len(missing) > cap:
+            return f'{len(missing)} of {len(active)} active rows missing (cancellation cap {cap})'
+        return None
+    except Exception as e:
+        print(f"  ⚠ JSON-LD check failed, using the markup: {e}")
+        return None
+    finally:
+        conn.close()
 
 
 def parse_seetickets_html(html, venue_config):
@@ -2647,12 +2716,14 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
         events = scrape_timely_api(venue, mode)
         return events, _legacy_cancel(venue_key, events, dry_run)
 
-    # schema.org JSON-LD on the page; stale or missing markup falls through to the page read below
+    # schema.org JSON-LD on the page; a bad read falls through to the page read below, which
+    # reuses this fetch when it's the same single page
+    prefetched = None
     if venue.get('jsonld_events'):
-        events = scrape_jsonld_venue(venue_key, venue)
+        events, prefetched = scrape_jsonld_venue(venue_key, venue)
         if events is not None:
             return events, _legacy_cancel(venue_key, events, dry_run)
-        print("  ↪ Reading the page instead")
+        print("  ↪ Sending the page text to the LLM instead")
 
     # SeeTickets venues — scrape with Selenium but parse with custom HTML parser, no LLM
     if venue.get('seetickets'):
@@ -2744,17 +2815,10 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
         html = ''  # Not needed after pagination
         print(f"  ✓ Fetched {total_pages_fetched} pages across {len(start_urls)} start URL(s), {len(page_text)} total characters")
 
+    elif prefetched:
+        page_text, html = prefetched  # the JSON-LD read's fetch of this same page
     else:
-        page_text, html = scrape_page(
-            venue['url'],
-            wait_time=venue.get('wait_time', 3),
-            debug=debug,
-            scroll_count=scroll_count,
-            load_more_id=venue.get('load_more_id'),
-            pagination_sentinel=venue.get('pagination_sentinel'),
-            wait_for=venue.get('wait_for'),
-            **trim_options(venue)
-        )
+        page_text, html = fetch_venue_page(venue, debug=debug)
 
     capture_page_if_requested(venue_key, page_text, html)
 

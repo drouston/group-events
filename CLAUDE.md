@@ -161,14 +161,14 @@ white_oak           # White Oak Music Hall (custom BS4 parser, locations: Downst
 heights_theater     # Heights Theater
 last_concert        # Last Concert Cafe
 dan_electros        # Dan Electro's Guitar Bar
-713_music_hall      # 713 Music Hall
+713_music_hall      # 713 Music Hall (Live Nation JSON-LD)
 continental_club    # Continental Club Houston + Big Top Charlies (shared Timely page)
 woodland_pavilion   # Cynthia Woods Mitchell Pavilion
 house_of_blues      # House of Blues Houston (consolidated, location field used for rooms)
 smart_financial     # Smart Financial Centre
 improv_tx           # Improv Houston (paginated, filters Houston-only from TX page)
 riot_comedy         # The Riot Comedy Club
-bayou_music_center  # Bayou Music Center
+bayou_music_center  # Bayou Music Center (Live Nation JSON-LD)
 secret_group        # The Secret Group (comedy/music, EaDo)
 hotel_lucine        # Hotel Lucine (Galveston)
 echoes_htx          # Echoes (Montrose, site posts same-day ephemeral events — location on-site TBD, under active observation)
@@ -188,9 +188,9 @@ green_oaks_tavern   # Green Oaks Tavern, Humble (Google Calendar feed)
 super_happy_fun_land # Super Happy Fun Land (Google Calendar feed, no times)
 nine_pm             # 9PM Music Venue (9PM Presents)
 emmits_place        # Emmit's Place
-main_street_crossing # Main Street Crossing, Tomball (also lists a few off-site shows; reject in review)
+main_street_crossing # Main Street Crossing, Tomball (JSON-LD; also lists a few off-site shows; reject in review)
 old_quarter         # Old Quarter Acoustic Cafe, Galveston (Prekindle)
-the_end             # The End (East End; FlikTix links; No Sleep Fest's Ticket Tailor shows there aren't listed)
+the_end             # The End (East End; JSON-LD; FlikTix links; No Sleep Fest's Ticket Tailor shows there aren't listed)
 bohemeos            # Bohemeo's (Events Calendar iCal feed; the list page's text loses titles)
 discovery_green     # Discovery Green (month list; mostly non-show events, hidden by type)
 notsuoh             # Notsuoh (Squarespace; weekly series span months and are missed)
@@ -203,13 +203,13 @@ jackies_kemah       # Jackie's Bar & Grill, Kemah (own events page; holiday prom
 
 # Austin
 emos_austin           # Emo's Austin
-stubbs_austin         # Stubb's Bar-B-Q
+stubbs_austin         # Stubb's Bar-B-Q (Live Nation JSON-LD)
 acl_live              # ACL Live at The Moody Theater
 moody_center          # Moody Center
 mohawk_austin         # The Mohawk (url is the site root, not /events/ — see VENUES.md)
 cactus_cafe           # Cactus Cafe (UT Austin) — pending events need manual cleanup, see VENUES.md Open Items
 come_and_take_it_live # Come and Take It Live
-scoot_inn_austin      # Historic Scoot Inn
+scoot_inn_austin      # Historic Scoot Inn (Live Nation JSON-LD)
 vulcan_gas_company    # Vulcan Gas Company (mixed per-show ticketing platforms)
 broken_spoke          # Broken Spoke (no ticketing, free/cover shows)
 cap_city_comedy       # Cap City Comedy Club (Seat Engine JSON-LD, no LLM)
@@ -363,8 +363,9 @@ Idea from the 2026-07-30 Heights Theater date-drift cleanup: some ticket platfor
 
 ### JSON-LD venues (2026-12-24)
 - `"jsonld_events": True` reads schema.org Event markup from the page (`jsonld_events.py`, `scrape_jsonld_venue`) instead of the LLM. Settings: `jsonld_url_field` (our field for the Event's `url`), `jsonld_title_prefixes` (stripped; a room value goes to `location`).
-- Usable only when the markup has upcoming events and lacks at most 20% of the page's links of the same shape (a page can keep past-day links); otherwise the venue's normal page read runs.
+- Falls back to the venue's normal page read (LLM) when the markup has no upcoming events, is a short read (under half the 30-day median, median 6+, as in scrape_check), or would leave more active rows missing than the cancellation cap (`jsonld_problem`).
 - `eventStatus` is passed through: canceled cancels the matched row at once and is never inserted; postponed sets `event_status='postponed'`; a later scheduled listing restores it. LLM listings carry no status and never change it (`_apply_update`, `_apply_listed_cancel`).
+- Venues (2026-12-24): Cap City, 713 Music Hall, Bayou Music Center, Stubb's, Scoot Inn (Live Nation sites; `jsonld_url_field: ticket_url`), Main Street Crossing (artist-page links, evidence only), The End. Survey of the rest: Prekindle pages (Heights, Old Quarter, Bad Astronaut, Hole in the Wall) have JSON-LD but dates only, no times, so they stay on the page read; House of Blues, Punch Line, Riot, Numbers and Saxon Pub markup is partial.
 - Cap City first (255 shows through Nov 2027, per-show `/shows/` links, `ticket_url: key`). Its old rows were deleted and re-onboarded 2026-12-24 (backup `debug_exports/backups/cap_city_events_20261224.json`): the Dec 2 read had dated December shows a month late.
 
 ### Continental Club / Big Top

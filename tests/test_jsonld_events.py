@@ -47,18 +47,13 @@ def test_statuses_and_graph():
     assert out['C']['event_status'] == 'scheduled' and out['C']['date_changed'] and out['C']['start_time'] is None
 
 
-def test_usable_checks_page_links():
-    shows = [ev(f'S{i}', '2027-01-05T02:00:00Z', f'/shows/{i}') for i in range(10)]
-    events = jl.read_events(page(shows), VENUE, URL, today=TODAY)
-    links = [f'/shows/{i}' for i in range(10)] + ['/events/99', '/shows/old']   # /events/ is another shape
-    assert jl.usable(page(shows, links), events, URL)[0]                          # 1 of 11 missing: past day
-    stale = links + ['/shows/new1', '/shows/new2']
-    assert not jl.usable(page(shows, stale), events, URL)[0]                      # 3 of 13 missing
-    assert not jl.usable(page([]), [], URL)[0]
+def test_empty_markup_is_a_problem():
+    import universal_scraper as us
+    assert us.jsonld_problem('cap_city_comedy', us.VENUES['cap_city_comedy'], []) == 'no upcoming events in the markup'
 
 
 if __name__ == '__main__':
-    for t in (test_fields_and_time_zone, test_statuses_and_graph, test_usable_checks_page_links):
+    for t in (test_fields_and_time_zone, test_statuses_and_graph, test_empty_markup_is_a_problem):
         try:
             t()
             print('PASS', t.__name__)
