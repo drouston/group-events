@@ -152,6 +152,8 @@ VENUES = {
         "jsonld_url_field": "ticket_url",
         "auto_approve": True,  # eligible on venue health 2026-11-17
         "name": "713 Music Hall",
+        # Early and late shows of one act on one night (Josh Johnson, 2027-03-13).
+        "multi_show": True,
         "url": "https://www.713musichall.com/shows",
         "city": "Houston",
         "state": "TX",
