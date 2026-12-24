@@ -212,7 +212,7 @@ come_and_take_it_live # Come and Take It Live
 scoot_inn_austin      # Historic Scoot Inn
 vulcan_gas_company    # Vulcan Gas Company (mixed per-show ticketing platforms)
 broken_spoke          # Broken Spoke (no ticketing, free/cover shows)
-cap_city_comedy       # Cap City Comedy Club (Seat Engine)
+cap_city_comedy       # Cap City Comedy Club (Seat Engine JSON-LD, no LLM)
 velveeta_room         # The Velveeta Room (Seat Engine, partial capture)
 fallout_theater       # Fallout Theater
 ballroom_29th_street  # 29th Street Ballroom (formerly Spider House Ballroom)
@@ -360,6 +360,12 @@ Idea from the 2026-07-30 Heights Theater date-drift cleanup: some ticket platfor
 - Uses custom BeautifulSoup parser (`parse_white_oak_html`) instead of LLM — too many events for token limits
 - Extracts location from `tw-venue-name` span (Downstairs/Upstairs/Lawn)
 - Extracts year from ticket URL href (handles 2027 shows correctly)
+
+### JSON-LD venues (2026-12-24)
+- `"jsonld_events": True` reads schema.org Event markup from the page (`jsonld_events.py`, `scrape_jsonld_venue`) instead of the LLM. Settings: `jsonld_url_field` (our field for the Event's `url`), `jsonld_title_prefixes` (stripped; a room value goes to `location`).
+- Usable only when the markup has upcoming events and lacks at most 20% of the page's links of the same shape (a page can keep past-day links); otherwise the venue's normal page read runs.
+- `eventStatus` is passed through: canceled cancels the matched row at once and is never inserted; postponed sets `event_status='postponed'`; a later scheduled listing restores it. LLM listings carry no status and never change it (`_apply_update`, `_apply_listed_cancel`).
+- Cap City first (255 shows through Nov 2027, per-show `/shows/` links, `ticket_url: key`). Its old rows were deleted and re-onboarded 2026-12-24 (backup `debug_exports/backups/cap_city_events_20261224.json`): the Dec 2 read had dated December shows a month late.
 
 ### Continental Club / Big Top
 - Both venues share one Timely calendar URL

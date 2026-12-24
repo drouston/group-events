@@ -4,7 +4,7 @@ import re
 import time
 import sqlite3
 import subprocess
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dateutil.utils import today
 from difflib import SequenceMatcher
 from status_model import migrate_status_columns, legacy_status
@@ -18,6 +18,7 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service as ChromeService
 from selenium.common.exceptions import TimeoutException
 import page_trim
+import jsonld_events
 import politeness
 import venue_registry
 from bs4 import BeautifulSoup
@@ -895,8 +896,16 @@ VENUES = {
         "wait_time": 5,
     },
     "cap_city_comedy": {
+        "auto_approve": True,  # JSON-LD read, 2026-12-24
         "name": "Cap City Comedy Club",
         "url": "https://www.capcitycomedy.com/calendar",
+        # Seat Engine's JSON-LD lists every upcoming show with its /shows/ link (2026-12-24);
+        # month pages below are the fallback when it's stale.
+        "jsonld_events": True,
+        "jsonld_url_field": "ticket_url",
+        "jsonld_title_prefixes": {"Special Event: ": None, "Cap City Presents: ": None,
+                                  "The Red Room at Cap City: ": "The Red Room", "The Red Room: ": "The Red Room"},
+        "link_trust": {"ticket_url": "key", "event_url": "ignore"},
         # The page text never names its month and its one month link is the next month's, so
         # the default page was dated a month late (2026-11/12). Fetch explicit months, labeled.
         "month_url": "https://www.capcitycomedy.com/calendar?month={month}&year={year}",
@@ -1652,6 +1661,31 @@ def scrape_timely_api(venue_config, mode='daily'):
         event['visible'] = event.get('event_type') in ('music', 'comedy', 'performing_arts', 'arts', 'sports')
     print(f"  ✓ Fetched {len(events)} events from Timely API ({untagged} with no venue tag)")
     return events
+
+def scrape_jsonld_venue(venue_key, venue_config):
+    """Events from the page's schema.org JSON-LD, or None when the markup is missing or stale
+    (the caller then reads the page with the LLM)."""
+    url = venue_config['url']
+    _, html = scrape_page(url, wait_time=venue_config.get('wait_time', 3),
+                          scroll_count=venue_config.get('scroll_count', 1))
+    events = jsonld_events.read_events(html, venue_config, url)
+    ok, note = jsonld_events.usable(html, events, url)
+    print(f"  {'✓' if ok else '⚠'} JSON-LD: {note}")
+    if not ok:
+        return None
+    for event in events:
+        event.update(venue=venue_config['name'], venue_url=venue_config.get('venue_url') or url,
+                     city=venue_config.get('city', ''), state=venue_config.get('state', ''))
+        for field, trust in venue_config.get('link_trust', {}).items():
+            if trust == 'drop':
+                event[field] = None
+    classify_event_types(events)
+    for event in events:
+        event['visible'] = event.get('event_type') in VISIBLE_TYPES
+    statuses = Counter(e['event_status'] for e in events if e['event_status'] != 'scheduled')
+    print(f"  ✓ Read {len(events)} events from JSON-LD" + (f" ({dict(statuses)})" if statuses else ''))
+    return events
+
 
 def parse_seetickets_html(html, venue_config):
     """Parse SeeTickets calendar widget HTML"""
@@ -2613,6 +2647,13 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
         events = scrape_timely_api(venue, mode)
         return events, _legacy_cancel(venue_key, events, dry_run)
 
+    # schema.org JSON-LD on the page; stale or missing markup falls through to the page read below
+    if venue.get('jsonld_events'):
+        events = scrape_jsonld_venue(venue_key, venue)
+        if events is not None:
+            return events, _legacy_cancel(venue_key, events, dry_run)
+        print("  ↪ Reading the page instead")
+
     # SeeTickets venues — scrape with Selenium but parse with custom HTML parser, no LLM
     if venue.get('seetickets'):
         _, html = scrape_page(venue['url'], wait_time=venue.get('wait_time', 3),
@@ -3397,6 +3438,12 @@ def _apply_update(c, ph, event, row_id, stats):
         changes['date_changed'] = True
     if row['event_status'] == 'canceled':
         changes.update(event_status='scheduled', review_status='pending')
+    # Only structured sources (JSON-LD) state a status; an LLM listing leaves a postponed row alone.
+    listed = event.get('event_status')
+    if listed == 'postponed' and row['event_status'] != 'postponed':
+        changes['event_status'] = 'postponed'
+    elif listed == 'scheduled' and row['event_status'] == 'postponed':
+        changes['event_status'] = 'scheduled'
     if row['cancel_flagged_at']:
         changes['cancel_flagged_at'] = None
     if not changes:
@@ -3453,7 +3500,8 @@ def _apply_insert(c, ph, event, auto_approve, duplicate_of_id, recurring, stats)
         and 'long_range' not in event.get('flags', []) \
         and not (event.get('end_date') and str(event['end_date'])[:10] != event.get('start_date'))
     review_status = 'approved' if approve else 'pending'
-    status = legacy_status(review_status, 'scheduled', duplicate_of_id)
+    event_status = 'postponed' if event.get('event_status') == 'postponed' else 'scheduled'
+    status = legacy_status(review_status, event_status, duplicate_of_id)
     c.execute(f'''INSERT INTO events
                   (name, start_date, end_date, doors_time, start_time, end_time, multi_day, venue, location,
                    city, state, price, ticket_url, event_url, venue_url, description, genre, confidence,
@@ -3465,7 +3513,7 @@ def _apply_insert(c, ph, event, auto_approve, duplicate_of_id, recurring, stats)
                event.get('location'), event.get('city', ''), event.get('state', ''), event.get('price'),
                event.get('ticket_url'), event.get('event_url'), event.get('venue_url', ''),
                event.get('description'), event.get('genre'), json.dumps(event.get('confidence', {})),
-               status, review_status, 'scheduled', datetime.now().isoformat(), event_type,
+               status, review_status, event_status, datetime.now().isoformat(), event_type,
                event_type in VISIBLE_TYPES, event.get('sold_out', False), event.get('date_changed', False),
                event.get('openers'), duplicate_of_id, json.dumps(event.get('flags', [])),
                event.get('venue_key'), recurring))
@@ -3476,6 +3524,16 @@ def _apply_insert(c, ph, event, auto_approve, duplicate_of_id, recurring, stats)
         stats['inserted'] += 1
 
 
+def _apply_listed_cancel(c, ph, event, row_id, stats):
+    row = _row_values(c, ph, row_id, ('event_status', 'review_status', 'name', 'start_date'))
+    if row is None or row['event_status'] == 'canceled' or row['review_status'] == 'rejected':
+        return
+    c.execute(f"UPDATE events SET event_status = 'canceled', cancel_flagged_at = NULL WHERE id = {ph}", (row_id,))
+    log_change(c, ph, row_id, event.get('venue'), 'event_status', row['event_status'], 'canceled')
+    stats['canceled'] += 1
+    print(f"  ✗ Canceled by the venue: #{row_id} {row['name']} on {row['start_date']}")
+
+
 def apply_unified(c, ph, events, shadow, auto_approve, stats):
     """Write the scorer's decision for every event unified matching owns."""
     for d, ev in zip(shadow['decisions'], events):
@@ -3484,7 +3542,12 @@ def apply_unified(c, ph, events, shadow, auto_approve, stats):
         try:
             decision, target = d['decision'], d['target_id']
             target = int(target) if isinstance(target, int) or (isinstance(target, str) and target.isdigit()) else None
-            if decision == 'update' and target is not None and em.is_exhibition(ev):
+            if ev.get('event_status') == 'canceled':
+                # The venue says canceled: cancel the matched row now; never insert or review one.
+                if decision in ('update', 'reschedule') and target is not None:
+                    _apply_listed_cancel(c, ph, ev, target, stats)
+                stats['skipped'] += 1
+            elif decision == 'update' and target is not None and em.is_exhibition(ev):
                 _apply_exhibition_update(c, ph, ev, target, stats)
                 stats['skipped'] += 1
             elif decision in ('update', 'reschedule') and target is not None:
@@ -3904,9 +3967,9 @@ def save_to_database(events, mode='daily', auto_approve=False):
     canceled = 0
     if unified_active:
         u = dict.fromkeys(('inserted', 'updated', 'date_corrections', 'content_changes', 'link_changes',
-                           'skipped', 'flagged'), 0)
+                           'skipped', 'flagged', 'canceled'), 0)
         apply_unified(c, ph, events, shadow, auto_approve, u)
-        canceled = cancel_unified(c, ph, events, shadow)
+        canceled = u['canceled'] + cancel_unified(c, ph, events, shadow)
         inserted += u['inserted']; updated += u['updated']; date_corrections += u['date_corrections']
         content_changes += u['content_changes']; link_changes += u['link_changes']
         skipped += u['skipped']; flagged += u['flagged']

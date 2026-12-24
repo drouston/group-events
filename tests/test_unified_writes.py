@@ -55,7 +55,7 @@ def run(c, events):
     decisions, claimed, best, _ = em.decide_batch(events, rows(c), us.VENUES)
     shadow.update(decisions=decisions, claimed=claimed, best_against=best, rows_by_venue=rows(c))
     stats = dict.fromkeys(('inserted', 'updated', 'date_corrections', 'content_changes', 'link_changes',
-                           'skipped', 'flagged'), 0)
+                           'skipped', 'flagged', 'canceled'), 0)
     us.apply_unified(c, '?', events, shadow, False, stats)
     canceled = us.cancel_unified(c, '?', events, shadow)
     return decisions, stats, canceled
@@ -245,11 +245,34 @@ def test_flagged_rows_skip_unchanged_page_check():
         us.get_db_connection = real
 
 
+def test_listed_status_writes():
+    """A status the venue states (JSON-LD): canceled cancels the matched row and never inserts;
+    postponed marks the row; scheduled restores it; a listing without a status changes nothing."""
+    conn, c = db()
+    gone = add(c, 'Jane Doe', D1, '20:00', link='https://t/1')
+    moved = add(c, 'Old Act', D2, '19:00', link='https://t/2')
+    st = lambda ev, s: dict(ev, event_status=s)
+    _, stats, _ = run(c, [st(listing('Jane Doe', D1, '20:00', 'https://t/1'), 'canceled'),
+                          st(listing('Old Act', D2, '19:00', 'https://t/2'), 'postponed'),
+                          st(listing('Never Booked', D2, '22:00', 'https://t/3'), 'canceled'),
+                          st(listing('On Hold', D2, '23:00', 'https://t/4'), 'postponed')])
+    assert get(c, gone)[4] == 'canceled' and stats['canceled'] == 1, (get(c, gone), stats)
+    assert get(c, moved)[4] == 'postponed' and get(c, moved)[3] == 'approved', get(c, moved)
+    c.execute("SELECT event_status FROM events WHERE name = 'Never Booked'")
+    assert c.fetchone() is None
+    c.execute("SELECT event_status FROM events WHERE name = 'On Hold'")
+    assert c.fetchone() == ('postponed',)
+    run(c, [listing('Old Act', D2, '19:00', 'https://t/2')])                       # no status: unchanged
+    assert get(c, moved)[4] == 'postponed', get(c, moved)
+    run(c, [st(listing('Old Act', D2, '19:00', 'https://t/2'), 'scheduled')])
+    assert get(c, moved)[4] == 'scheduled', get(c, moved)
+
+
 if __name__ == '__main__':
     for t in (test_overnight_show_stays_one_row, test_flagged_rows_skip_unchanged_page_check, test_update_reschedule_insert, test_review_links_and_cancellation_two_misses, test_canceled_row_reactivates,
               test_cancellation_per_event_venue, test_end_date_null_clears_absent_keeps,
               test_exhibition_one_row_end_only_grows, test_show_never_matches_exhibition_and_exhibition_never_canceled,
-              test_exhibition_rejected_and_reopened, test_normalize_exhibitions):
+              test_exhibition_rejected_and_reopened, test_normalize_exhibitions, test_listed_status_writes):
         try:
             t()
             print('PASS', t.__name__)
