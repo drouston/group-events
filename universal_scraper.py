@@ -840,13 +840,6 @@ VENUES = {
         "state": "TX",
         "wait_time": 5,
     },
-    "empire_control_room": {
-        "name": "Empire Control Room & Garage",
-        "url": "https://empireatx.com/events/",
-        "city": "Austin",
-        "state": "TX",
-        "wait_time": 5,
-    },
     "hotel_vegas": {
         "name": "Hotel Vegas",
         "url": "https://texashotelvegas.com/calendar/",
