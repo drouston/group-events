@@ -368,6 +368,13 @@ Idea from the 2026-07-30 Heights Theater date-drift cleanup: some ticket platfor
 - Venues (2026-12-24): Cap City, 713 Music Hall, Bayou Music Center, Stubb's, Scoot Inn (Live Nation sites; `jsonld_url_field: ticket_url`), Main Street Crossing (artist-page links, evidence only), The End. Survey of the rest: Prekindle pages (Heights, Old Quarter, Bad Astronaut, Hole in the Wall) have JSON-LD but dates only, no times, so they stay on the page read; House of Blues, Punch Line, Riot, Numbers and Saxon Pub markup is partial.
 - Cap City first (255 shows through Nov 2027, per-show `/shows/` links, `ticket_url: key`). Its old rows were deleted and re-onboarded 2026-12-24 (backup `debug_exports/backups/cap_city_events_20261224.json`): the Dec 2 read had dated December shows a month late.
 
+### Date marks (2026-12-26)
+- `"date_marks": True` writes a calendar platform's machine-readable dates into the page text before the LLM reads it (`date_marks.py`, called from `html_to_text`): `[date: 2026-12-04]`, with a time when the markup has one and `to <end>` for runs. A list of platform names limits it (`["formidable"]`).
+- Patterns: Formidable calendar day cells (`data-date`, skipping `.frm-inactive` cells, whose years are wrong), The Events Calendar month cells and list rows, Squarespace event lists, schema.org microdata (Tendenci). No date-like scanning, so datepicker settings and image paths are never read.
+- Checks: the container must hold an event, a grid cell's visible day must equal its date, the date must fall within ~1 year back and 2 ahead; Tendenci's `T00:00:00` counts as no time. A failed check leaves that container as plain text. Each fetch logs `[dates] N marked, skipped {...}`; `scrape_stats.date_marks` stores the count.
+- Why: month grids show bare day numbers. Shady Acres' grid keeps past shows, and the LLM moved them forward into late Dec and January (31 phantom rows, deleted 2026-12-24, backup `debug_exports/backups/shady_acres_phantoms_20261224.json`). Marked text dated every show right in 3/3 runs; unmarked reproduced the phantoms 3/3. Numbers came out the same either way (its text already has full dates).
+- Venues: Shady Acres. Candidates already checked: Numbers, Cheer Up Charlie's, Saxon Pub (Events Calendar), Notsuoh (Squarespace), AvantGarden (Tendenci); those pages mostly print full dates already. Custom builds (Riot's `data-show-date`) aren't covered yet.
+
 ### Continental Club / Big Top
 - Both venues share one Timely calendar URL
 - Bypasses the LLM entirely — `timely_calendar_id` in VENUES config routes this venue straight to `scrape_timely_api`, which hits Timely's API directly

@@ -19,6 +19,7 @@ from selenium.webdriver.chrome.service import Service as ChromeService
 from selenium.common.exceptions import TimeoutException
 import page_trim
 import jsonld_events
+import date_marks
 import politeness
 import venue_registry
 from bs4 import BeautifulSoup
@@ -399,7 +400,9 @@ VENUES = {
     },
     "shady_acres": {
         "name": "Shady Acres Saloon",
-        "auto_approve": True,  # eligible on venue health 2026-12-10
+        # auto_approve off 2026-12-24: the month grid's bare day numbers gave 31 phantom rows.
+        # Formidable cells carry data-date; marked text dated every show right in 3/3 runs (2026-12-26).
+        "date_marks": True,
         "url": "https://shadyacressaloon.com/events/",
         "city": "Houston",
         "state": "TX",
@@ -421,6 +424,8 @@ VENUES = {
         # (ce1dcdf) was built for; already the canonical example in CLAUDE.md's ML notes.
         "dupe_check_start_time": True,
         "multi_show": True,
+        # Each /shows/ page is one show; date moves reuse it (verified 2026-12-26).
+        "link_trust": {"event_url": "key"},
     },
     "secret_group": {
         "name": "The Secret Group",
@@ -1325,7 +1330,7 @@ def _open_driver(trim_hidden_text=False, load_timeout=None):
 
 def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None, pagination_sentinel=None,
                 trim_duplicate_text=False, trim_hidden_text=False, wait_for=None, keep_header_tags=False,
-                load_timeout=None, click_next=None, max_pages=1):
+                load_timeout=None, click_next=None, max_pages=1, mark_dates=None):
     """Scrape a page using Selenium. The trim flags are page_trim's steps (see trim_options).
     click_next: a next-page link selector clicked in this same browser session (pages that only
     load with the session's cookies); returns ([page texts], last html) instead of (text, html)."""
@@ -1396,7 +1401,7 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
                 print(f"Saved debug HTML to {filename}")
 
             page_text = html_to_text(html, page_url, drop_hidden=trim_hidden_text, dedupe=trim_duplicate_text,
-                                     keep_header_tags=keep_header_tags)
+                                     keep_header_tags=keep_header_tags, mark_dates=mark_dates)
 
             print(f"Extracted {len(page_text)} characters")
             VENUE_RUN['page_chars'] = VENUE_RUN.get('page_chars', 0) + len(page_text)
@@ -1444,12 +1449,15 @@ def trim_options(venue):
             'trim_hidden_text': venue.get('trim_hidden_text', False)}
     if venue.get('keep_header_tags'):
         opts['keep_header_tags'] = True
+    if venue.get('date_marks'):
+        opts['mark_dates'] = venue['date_marks']
     return opts
 
 
-def html_to_text(html, url, drop_hidden=False, dedupe=False, keep_header_tags=False):
+def html_to_text(html, url, drop_hidden=False, dedupe=False, keep_header_tags=False, mark_dates=None):
     """Page HTML to the plain text the LLM reads; the two flags are page_trim's steps.
-    keep_header_tags: for pages whose event cards hold title and date in a <header> (The Events Calendar)."""
+    keep_header_tags: for pages whose event cards hold title and date in a <header> (The Events Calendar).
+    mark_dates: the venue's date_marks setting (date_marks.py)."""
     soup = BeautifulSoup(html, 'html.parser')
     if keep_header_tags:
         for tag in soup.find_all('header'):
@@ -1465,6 +1473,10 @@ def html_to_text(html, url, drop_hidden=False, dedupe=False, keep_header_tags=Fa
         tag.decompose()
     if drop_hidden:
         page_trim.drop_hidden(soup)
+    if mark_dates:
+        marked, skipped = date_marks.mark(soup, mark_dates)
+        print(f"  [dates] {marked} marked" + (f", skipped {skipped}" if skipped else ""))
+        VENUE_RUN['date_marks'] = VENUE_RUN.get('date_marks', 0) + marked
 
     # Inline each link's URL into its own anchor text (not a separate list at the
     # end) so the LLM sees it next to the right event instead of having to count
@@ -2497,6 +2509,8 @@ def parse_mucky_duck_html(html):
 
     for card in cards:
         try:
+            if 'd-none' in (card.parent.get('class') or []):  # retired listing, hidden on the page
+                continue
             title_elem = card.find('h4', class_='card-title')
             if not title_elem:
                 continue
@@ -4077,7 +4091,8 @@ def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None):
     for col in ('llm_calls', 'llm_input_tokens', 'llm_output_tokens', 'llm_truncations', 'llm_unparsed'):
         c.execute(f'''ALTER TABLE scrape_stats ADD COLUMN IF NOT EXISTS {col} INTEGER DEFAULT 0''')
     for col, kind in (('run_id', 'TEXT'), ('run_source', 'TEXT'), ('duration_s', 'REAL'), ('events_read', 'INTEGER'),
-                      ('page_chars', 'INTEGER'), ('skipped_unchanged', 'BOOLEAN DEFAULT FALSE')):
+                      ('page_chars', 'INTEGER'), ('skipped_unchanged', 'BOOLEAN DEFAULT FALSE'),
+                      ('date_marks', 'INTEGER')):
         c.execute(f"ALTER TABLE scrape_stats ADD COLUMN IF NOT EXISTS {col} {kind}")
     llm = LLM_STATS.pop(venue_name, {})
     started = VENUE_RUN.get('started')
@@ -4097,8 +4112,8 @@ def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None):
          new_events, canceled_events, total_pending, scrape_mode, updated_events, date_corrections,
          content_changes, splits, error, link_changes, unstable_reads,
          llm_calls, llm_input_tokens, llm_output_tokens, llm_truncations, llm_unparsed,
-         run_id, run_source, duration_s, events_read, page_chars, skipped_unchanged)
-        VALUES ({', '.join([ph] * 27)})''',
+         run_id, run_source, duration_s, events_read, page_chars, skipped_unchanged, date_marks)
+        VALUES ({', '.join([ph] * 28)})''',
         (today, venue_name,
          stats.get('inserted', 0) + stats.get('skipped', 0),
          row[0], row[2],
@@ -4116,7 +4131,8 @@ def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None):
          llm.get('calls', 0), llm.get('input_tokens', 0), llm.get('output_tokens', 0),
          llm.get('truncated', 0), llm.get('unparsed', 0),
          RUN['id'], RUN['source'], round(time.time() - started, 1) if started else None,
-         VENUE_RUN.get('events_read'), VENUE_RUN.get('page_chars'), VENUE_RUN.get('skipped_unchanged', False)))
+         VENUE_RUN.get('events_read'), VENUE_RUN.get('page_chars'), VENUE_RUN.get('skipped_unchanged', False),
+         VENUE_RUN.get('date_marks')))
     conn.commit()
     conn.close()
 
