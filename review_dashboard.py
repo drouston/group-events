@@ -593,7 +593,8 @@ def calendar():
 
     query = f'''SELECT id, name, start_date, end_date, doors_time, start_time, end_time,
                          multi_day, venue, location, city,
-                         price, genre, description, event_type, sold_out, event_url, ticket_url, venue_url, event_status, source
+                         price, genre, description, event_type, sold_out, event_url, ticket_url, venue_url, event_status, source,
+                         openers
                          FROM events
                          WHERE status = 'approved'
                          AND visible = {vis}
@@ -629,7 +630,8 @@ def calendar():
             'ticket_url': row[17],
             'venue_url': row[18],
             'scrape_url': scrape_url(row[20]),
-            'event_status': row[19]
+            'event_status': row[19],
+            'openers': row[21],
         })
     conn.close()
 
