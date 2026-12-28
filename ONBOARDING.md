@@ -1,19 +1,19 @@
 # Venue Onboarding Playbook
 
-A standard process for adding a new venue to `universal_scraper.py`'s `VENUES` dict. Follow this in order; update this file when a new venue teaches us something new (a new platform quirk, a new failure mode, a new config option). Per-venue data lives in [VENUES.md](VENUES.md), not here — this file is process only.
+A standard process for adding a new venue to `universal_scraper.py`'s `VENUES` dict, in any city. Follow this in order; update this file when a new venue teaches us something new (a new platform quirk, a new failure mode, a new config option). Per-venue data lives in [VENUES.md](VENUES.md), not here — this file is process only.
 
 ---
 
 ## 1. Find the source
 
-Look for the venue's **own** events page first — search `<venue name> Houston events`, then check their official site directly for a `/events`, `/calendar`, `/shows`, or similar page.
+Look for the venue's **own** events page first — search `<venue name> <city> events`, then check their official site directly for a `/events`, `/calendar`, `/shows`, or similar page.
 
 **Acceptable sources, in order of preference:**
 1. The venue's own website (custom calendar, embedded widget, etc.)
 2. A pure ticketing backend the venue embeds to sell tickets — Etix, Prekindle, Ticketweb, Square, Timely, SeeTickets. These are infrastructure, not consumer destinations.
 3. The venue's own social media (e.g. a Facebook Events tab) — only if it's genuinely the venue's primary announcement channel and reasonably fresh/complete.
 
-**Never acceptable, even as a fallback:** general events aggregators/discovery platforms — Do713, Eventsfy, 365thingsinhouston, and **Eventbrite itself** (including a venue-scoped organizer page). These are direct competitors to this app. If the only lead is one of these, treat the venue as blocked and say so — don't route around it silently. See [VENUES.md](VENUES.md) for precedent (1810 Ojeman was left unonboarded for exactly this reason).
+**Never acceptable, even as a fallback:** general events aggregators/discovery platforms in any city — the DoStuff sites (Do713, Do512, ...), Eventsfy, city guides like 365thingsinhouston, MATO, and **Eventbrite itself** (including a venue-scoped organizer page). These are direct competitors to this app. An aggregator is fine as a lead list for finding venues, never as the data source. If the only lead is one of these, treat the venue as blocked and say so — don't route around it silently. See [VENUES.md](VENUES.md) for precedent (1810 Ojeman was left unonboarded for exactly this reason).
 
 If there's no viable source at all (WAF-blocked ticketing widget with no venue-owned calendar, stale/incomplete social presence, etc.), **skip the venue** and log it as blocked in [VENUES.md](VENUES.md) rather than forcing a bad source in.
 
@@ -39,6 +39,8 @@ Popular venue platforms recur. Recognize them so you're not solving the same pro
 | Timely | Shared multi-venue calendar | Use `timely_calendar_id`, bypasses Selenium+LLM entirely (see `scrape_timely_api`) |
 | SeeTickets | — | Use `"seetickets": True`, custom parser (`parse_seetickets_html`), no LLM |
 | Google/Outlook ICS feed | `.ics` link on the page | Use `ical_url` + `"scraper": "google_ics"` — but this path assumes a **multi-venue** calendar with per-event `LOCATION` filtering; a single-venue ICS feed doesn't need that machinery and is usually better scraped as a normal HTML page instead. When the page is *only* an embedded Google Calendar (an iframe Selenium can't read into), use the feed with `ics_single_venue: True`: every event takes the config name, and the venue counts as a normally scraped venue everywhere else. The calendar ID is the base64 `src=` value in the embed URL. Set `days_out` too: weekly repeats otherwise run a full year out |
+| Month grid filled by AJAX (FullCalendar, TicketWeb "event-discovery" `tw-` classes) | Only the current month reads; the page HTML holds no events, just a script calling `admin-ajax.php` | Look elsewhere on the site for a plain list before anything else: Antone's homepage lists every show, 20 a page with real `page/N` links, so `paginated` + `next_page_selector: a.next.page-numbers` works with no new code |
+| TuneHatch | iframe or link to `tunehatch.com/e/upcomingShows/<id>/...`; the host page says "Please wait while events load" | Not built (2026-12-28). The scraper doesn't read iframes, and the LLM misdates the widget page (titles shifted a date, minimal and full prompts). Public JSON API, no auth: `tunehatch.com/api/v1/shows?venue_id=<uuid>&published=true&private=false&starts_after=<ISO>&sort_direction=asc` (legacy widget id → uuid: `/api/v1/legacy/resolve?type=venue&old_id=<id>`). Build an API reader like `scrape_timely_api` once a second venue uses it (first: Cheer Up Charlie's) |
 | Squarespace store | `/tickets` or `/shop` page with one store item per show, `?format=json` returns the items | Standard `url` + LLM extraction works when the date/time is in each item title (The Den Comedy Club) |
 
 ## 3. Write the minimal VENUES entry
@@ -49,11 +51,13 @@ Start as small as possible:
 "venue_key": {
     "name": "Venue Display Name",
     "url": "https://venue-site.com/events",
-    "city": "Houston",
+    "city": "Austin",
     "state": "TX",
     "wait_time": 5,
 },
 ```
+
+**`city` decides which site shows the venue.** Use the venue's own town (`The Woodlands`, `Galveston`, `Austin`), not the metro. Each site lists the towns it shows in `HOST_CITY_GROUPS` (`cities.py`); a town that isn't listed there for any site never reaches a public calendar, so add new suburbs there in the same change. A new metro needs a domain entry in both `HOST_CITY_GROUPS` and `HOST_CITY_BRANDING` (`review_dashboard.py`).
 
 **Do not add `venue_instruction` preemptively.** Test standard extraction first — it's usually good enough, and over-instructing has caused inconsistencies before. Only add `venue_instruction` if a dry-run shows the LLM actually getting something wrong (wrong `event_type`, wrong room/location field, bleed-through from a sibling venue on a shared page, etc.), and keep the instruction narrowly scoped to that specific failure.
 
@@ -66,7 +70,8 @@ Other config knobs, add only as needed:
 | `load_more_id` | Element ID of a clickable "Load More" button (clicked repeatedly until it disappears) |
 | `paginated` + `next_page_selector` + `max_pages` | Multi-page calendars navigated via a real "next page" link/URL |
 | `aliases` | Alternate names this venue is known by elsewhere (ICS feeds, etc.) so cross-source dedup recognizes them |
-| `event_type` | Force a single event_type for every event from this venue (only when that's actually true for 100% of their events, e.g. a dedicated comedy club) |
+| `event_type` | Force a single event_type for every event from this venue (only when that's actually true for 100% of their events, e.g. a dedicated comedy club). Skips the classifier |
+| `classify_types` | `False` skips the names-only LLM classifier that types events the read left untyped (on by default for every scrape path, including JSON-LD, APIs and custom parsers); untyped events then save as `music` |
 | `allows_multi_day` | Marks this venue as hosting genuine continuous multi-day events (festivals, expos) so `expand_multi_night_events` does NOT split its date ranges into nightly rows |
 | `duplicate_threshold` | Override the default fuzzy-match ratio for possible-duplicate detection |
 | `auto_approve` | Auto-approve this venue's events on insert (rare — usually an onboarding-run flag instead, not a permanent venue setting) |
@@ -111,6 +116,7 @@ Check:
 - **Dates** — spot-check a few, especially any without an explicit year in the source text. Bare `month/day` dates (e.g. "Feb 18") can get extracted with the *current* year even when the actual show is next year — `save_to_database`'s past-date filter then silently drops them as already-expired. This is a known open LLM-extraction risk, not venue-specific; flag it if seen, don't assume it's fixed.
 - **Multi-night events** — a date range (e.g. a comedian's Thu–Sat residency) should show as `start_date`/`end_date` differing in the dry-run preview; `expand_multi_night_events` (runs inside `save_to_database`, not shown in dry-run output) will split these into one row per night on the real save, unless the venue has `allows_multi_day: True` for genuine continuous events.
 - **event_type / location classification** — only add `venue_instruction` here if something's actually wrong (see §3).
+- **Rooms and off-site shows** — a venue with several rooms should put the room in `location` on every event, consistently named (ACL Live: The Moody Theater / 3TEN). Shows the venue promotes at other venues or in other towns (Come and Take It's Corpus Christi shows, Main Street Crossing's off-site dates) don't belong to it; note them in VENUES.md and reject them in review.
 - **Duplicates flagged** — a handful of `possible_duplicate` flags for same-night-different-showtime events (e.g. "8pm" vs "10pm" showcase) is a known fuzzy-match false-positive pattern, not necessarily a bug — but do a quick manual check in the dashboard after saving.
 
 ## 6. Report dry-run results back to the user
@@ -133,6 +139,6 @@ python3 universal_scraper.py --mode onboard --venue <key>
 
 ## 8. Update the docs
 
-- Add the venue to CLAUDE.md's **Venues** list.
+- Add the venue to CLAUDE.md's **Venues** list, under its city's heading.
 - Update its row in [VENUES.md](VENUES.md) with final status (Onboarded/Blocked) and the real save's numbers if they differ from the dry-run.
 - If you hit a new platform quirk, failure mode, or added a new VENUES config key, add it to this file (§2/§3/§4) so the next onboarding benefits.

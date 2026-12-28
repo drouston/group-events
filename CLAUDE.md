@@ -119,7 +119,11 @@ Per-venue `prompt_tier` in VENUES (`FULL_FIELDS` / `PROMPT_FIELDS` in `universal
 - `scoring` — only what `event_matching` scores on (name, dates, times, links, location), 439 characters
 - `minimal` — name, start_date, event_url, 284 characters
 
-Use `scoring`/`minimal` when a venue shows extraction problems (scoring tier lacks `end_date`, see the Haiku notes below); both run `classify_event_types` afterward (a separate names-only LLM call) since they don't ask for `event_type`. Best practice: ask only for what the page provides. Model output is sensitive to exact prompt text, down to whitespace (Arena, 2026-11-18), so test any tier wording change with `prompt_lab.py` (cached page text, repeated runs; Arena scored against its link dates).
+Use `scoring`/`minimal` when a venue shows extraction problems (scoring tier lacks `end_date`, see the Haiku notes below); they don't ask for `event_type`, so the shared typing step fills it. Best practice:
+
+**Event types, every scrape path** (2026-12-28): `assign_event_types` runs once per venue in `guarded_scrape`, after any path (LLM, JSON-LD, Timely, ICS, custom parsers). A venue's `event_type` fixes one type for all its events; otherwise events with no type go to `classify_event_types` (a names-only LLM call, type only, no genre) unless the venue sets `classify_types: False`; anything left is `music`. Before this, custom parsers (White Oak, SeeTickets, Mucky Duck) got no classification and saved as music, and the `event_type` setting was never read.
+
+Model output is sensitive to exact prompt text, down to whitespace (Arena, 2026-11-18), so test any tier wording change with `prompt_lab.py` (cached page text, repeated runs; Arena scored against its link dates).
 
 ### Key Functions
 - `scrape_page()` — Selenium page fetch with scroll + pagination support
@@ -217,9 +221,14 @@ velveeta_room         # The Velveeta Room (Seat Engine, partial capture)
 fallout_theater       # Fallout Theater
 ballroom_29th_street  # 29th Street Ballroom (formerly Spider House Ballroom)
 esthers_follies       # Esther's Follies (weekly revue, not a touring-act calendar)
-cheer_up_charlies     # Cheer Up Charlie's (mechanism works, currently 0 events on site)
+cheer_up_charlies     # Cheer Up Charlie's (inactive: open, but shows are only in a TuneHatch widget; reader parked)
+antones_austin        # Antone's Nightclub (homepage list, paginated; /calendar/ is an AJAX month grid)
+continental_club_austin # Continental Club Austin + Continental Gallery (Timely API)
+cboys                 # C-Boy's Heart & Soul (Timely API)
+hole_in_the_wall      # Hole in the Wall (Prekindle widget URL)
+saxon_pub             # Saxon Pub (JSON-LD from Events Calendar month pages)
 ```
-See [VENUES.md](VENUES.md) for platform/config detail and capture-quality notes per venue. Six more Austin venues (`antones_austin`, `continental_club_austin`, `cboys`, `white_horse_austin`, `hole_in_the_wall`, `saxon_pub`) have config in place but aren't onboarded yet — see VENUES.md's "Austin — needs follow-up work" section for each one's specific blocker.
+See [VENUES.md](VENUES.md) for platform/config detail and capture-quality notes per venue. One more Austin venue (`white_horse_austin`) has config in place but isn't onboarded yet — see VENUES.md's "Austin — needs follow-up work" section.
 
 ---
 
@@ -368,7 +377,8 @@ Idea from the 2026-07-30 Heights Theater date-drift cleanup: some ticket platfor
 - `"jsonld_events": True` reads schema.org Event markup from the page (`jsonld_events.py`, `scrape_jsonld_venue`) instead of the LLM. Settings: `jsonld_url_field` (our field for the Event's `url`), `jsonld_title_prefixes` (stripped; a room value goes to `location`).
 - Falls back to the venue's normal page read (LLM) when the markup has no upcoming events, is a short read (under half the 30-day median, median 6+, as in scrape_check), or would leave more active rows missing than the cancellation cap (`jsonld_problem`).
 - `eventStatus` is passed through: canceled cancels the matched row at once and is never inserted; postponed sets `event_status='postponed'`; a later scheduled listing restores it. LLM listings carry no status and never change it (`_apply_update`, `_apply_listed_cancel`).
-- Venues (2026-12-24): Cap City, 713 Music Hall, Bayou Music Center, Stubb's, Scoot Inn (Live Nation sites; `jsonld_url_field: ticket_url`), Main Street Crossing (artist-page links, evidence only), The End. Survey of the rest: Prekindle pages (Heights, Old Quarter, Bad Astronaut, Hole in the Wall) have JSON-LD but dates only, no times, so they stay on the page read; House of Blues, Punch Line, Riot, Numbers and Saxon Pub markup is partial.
+- Venues (2026-12-24): Cap City, 713 Music Hall, Bayou Music Center, Stubb's, Scoot Inn (Live Nation sites; `jsonld_url_field: ticket_url`), Main Street Crossing (artist-page links, evidence only), The End. Survey of the rest: Prekindle pages (Heights, Old Quarter, Bad Astronaut, Hole in the Wall) have JSON-LD but dates only, no times, so they stay on the page read; House of Blues, Punch Line, Riot and Numbers markup is partial.
+- `jsonld_month_pages` (2026-12-28): read the JSON-LD of each `month_url` page (`months`) instead of the single `url`, for month-view calendars whose markup covers only the month shown; events repeated on neighboring months' grids are de-duplicated. Saxon Pub (The Events Calendar month view): the markup matched the grid exactly. Cap City keeps the single page (its markup holds every show).
 - Cap City first (255 shows through Nov 2027, per-show `/shows/` links, `ticket_url: key`). Its old rows were deleted and re-onboarded 2026-12-24 (backup `debug_exports/backups/cap_city_events_20261224.json`): the Dec 2 read had dated December shows a month late.
 
 ### Date marks (2026-12-26)

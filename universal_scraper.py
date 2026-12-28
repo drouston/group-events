@@ -786,10 +786,16 @@ VENUES = {
     # --- Austin venues (onboarding in progress) ---
     "antones_austin": {
         "name": "Antone's Nightclub",
-        "url": "https://antonesnightclub.com/calendar/",
+        # The homepage lists every show, 20 a page; /calendar/ loads one month at a time by AJAX.
+        "url": "https://antonesnightclub.com/",
+        "venue_url": "https://antonesnightclub.com/calendar/",
         "city": "Austin",
         "state": "TX",
         "wait_time": 5,
+        "paginated": True,
+        "next_page_selector": "a.next.page-numbers",
+        "max_pages": 5,
+        "politeness": {"crawl_delay": 3, "daily_page_budget": 15},
     },
     "emos_austin": {
         "schedule_group": "local",  # Vercel blocks Railway, the Mac gets through (2026-12-28)
@@ -900,13 +906,17 @@ VENUES = {
     },
     "saxon_pub": {
         "name": "Saxon Pub",
-        "url": "https://thesaxonpub.com/events/",
+        "url": "https://thesaxonpub.com/events/month/",
+        "venue_url": "https://thesaxonpub.com/events/",
         "city": "Austin",
         "state": "TX",
         "wait_time": 5,
-        "paginated": True,
-        "next_page_selector": "a.tribe-events-c-nav__next",
-        "max_pages": 3,
+        # The month view's JSON-LD matched its grid exactly (2026-12-27); the LLM read added
+        # untimed copies of timed shows. The page read (same month URLs) is the fallback.
+        "jsonld_events": True,
+        "jsonld_month_pages": True,
+        "month_url": "https://thesaxonpub.com/events/month/{year}-{month:02d}/",
+        "months": 3,
         # Some runs got the month grid without its events (~4K chars a page vs ~37K, 2026-12-09/11).
         "wait_for": "a.tribe-events-calendar-month__calendar-event-title-link",
     },
@@ -919,10 +929,14 @@ VENUES = {
     },
     "cheer_up_charlies": {
         "name": "Cheer Up Charlie's",
+        # /events/ isn't kept up; shows are in the homepage's TuneHatch widget, which the LLM
+        # misaligns (titles shifted a date, 2 of 3 runs, 2026-12-28). TuneHatch API reader parked until a second venue uses it.
+        "inactive": "Open, but /events/ isn't kept up and the homepage's TuneHatch widget isn't readable yet",
         "url": "https://cheerupcharlies.com/events/",
         "city": "Austin",
         "state": "TX",
         "wait_time": 5,
+        "politeness": {"crawl_delay": 10},
     },
     "cap_city_comedy": {
         "auto_approve": True,  # JSON-LD read, 2026-12-24
@@ -949,11 +963,13 @@ VENUES = {
     },
     "velveeta_room": {
         "name": "The Velveeta Room",
-        "url": "https://thevelveetaroom.com/",
+        # Full show list, loaded on scroll (124 shows at 15 scrolls, 2026-12-28); the homepage shows ~6.
+        "url": "https://www.thevelveetaroom.com/velv",
+        "venue_url": "https://thevelveetaroom.com/",
         "city": "Austin",
         "state": "TX",
         "wait_time": 8,
-        "scroll_count": 3,
+        "scroll_count": 20,
     },
     "fallout_theater": {
         "name": "Fallout Theater",
@@ -1635,6 +1651,20 @@ Return JSON: {"results": [{"i": 0, "type": "music"}, ...]}"""
             event['event_type'] = 'other'
 
 
+def assign_event_types(events, venue, llm=DEFAULT_LLM):
+    """Type every event, for any scrape path: the venue's 'event_type' fixes one type for all;
+    otherwise untyped events go to the names-only classifier unless 'classify_types' is False,
+    and anything still untyped is music."""
+    if venue.get('event_type'):
+        for event in events:
+            event['event_type'] = venue['event_type']
+    elif venue.get('classify_types', True):
+        classify_event_types(events, llm)
+    for event in events:
+        event['event_type'] = event.get('event_type') or 'music'
+        event['visible'] = event['event_type'] in VISIBLE_TYPES
+
+
 def timely_price(item):
     """Timely's cost_display is a display-mode code ('0', '3'), not a price; use the real cost fields."""
     if item.get('cost'):
@@ -1745,15 +1775,12 @@ def scrape_timely_api(venue_config, mode='daily'):
         except ValueError as e:  # not JSON: an error page; a partial read would look like cancellations
             raise SiteError('error_page', url, detail=f"Timely API page {page} not JSON") from e
     
-    classify_event_types(events)
-    for event in events:
-        event['visible'] = event.get('event_type') in ('music', 'comedy', 'performing_arts', 'arts', 'sports')
     print(f"  ✓ Fetched {len(events)} events from Timely API ({untagged} with no venue tag)")
     return events
 
-def fetch_venue_page(venue, debug=False):
-    """(page text, html) of a single-page venue, with its page-read settings."""
-    return scrape_page(venue['url'], wait_time=venue.get('wait_time', 3), debug=debug,
+def fetch_venue_page(venue, debug=False, url=None):
+    """(page text, html) of a single-page venue (or one of its URLs), with its page-read settings."""
+    return scrape_page(url or venue['url'], wait_time=venue.get('wait_time', 3), debug=debug,
                        scroll_count=venue.get('scroll_count', 1), load_more_id=venue.get('load_more_id'),
                        pagination_sentinel=venue.get('pagination_sentinel'), wait_for=venue.get('wait_for'),
                        **trim_options(venue))
@@ -1763,11 +1790,18 @@ def scrape_jsonld_venue(venue_key, venue_config):
     """(events from the page's schema.org JSON-LD, the fetched page). Events are None when the read
     looks bad; the page is None for paged venues, whose page read fetches other URLs."""
     url = venue_config['url']
-    page = fetch_venue_page(venue_config)
-    html = page[1]
-    if venue_config.get('paginated') or venue_config.get('month_url') or venue_config.get('urls'):
+    # Month-view calendars (Saxon Pub) carry markup for the shown month only; read each month page.
+    urls = list(month_pages(venue_config)) if venue_config.get('jsonld_month_pages') else [url]
+    events, seen = [], set()
+    for page_url in urls:
+        page = fetch_venue_page(venue_config, url=page_url)
+        for event in jsonld_events.read_events(page[1], venue_config, page_url):
+            key = (event['ticket_url'] or event['event_url'] or event['name'], event['start_date'], event['start_time'])
+            if key not in seen:  # month grids repeat the neighboring months' edge days
+                seen.add(key)
+                events.append(event)
+    if len(urls) > 1 or venue_config.get('paginated') or venue_config.get('month_url') or venue_config.get('urls'):
         page = None
-    events = jsonld_events.read_events(html, venue_config, url)
     for event in events:
         event.update(venue=venue_config['name'], venue_url=venue_config.get('venue_url') or url,
                      city=venue_config.get('city', ''), state=venue_config.get('state', ''), venue_key=venue_key)
@@ -1778,9 +1812,6 @@ def scrape_jsonld_venue(venue_key, venue_config):
     if problem:
         print(f"  ⚠ JSON-LD read not used: {problem}")
         return None, page
-    classify_event_types(events)
-    for event in events:
-        event['visible'] = event.get('event_type') in VISIBLE_TYPES
     statuses = Counter(e['event_status'] for e in events if e['event_status'] != 'scheduled')
     print(f"  ✓ Read {len(events)} events from JSON-LD" + (f" ({dict(statuses)})" if statuses else ''))
     return events, page
@@ -2123,9 +2154,8 @@ def scrape_google_ics(venue_config, mode='daily'):
         }
         events.append(event)
 
-    classify_event_types(events)
+    assign_event_types(events, venue_config)  # auto_approve below needs the types now
     for event in events:
-        event['visible'] = event.get('event_type') in ('music', 'comedy', 'performing_arts', 'arts', 'sports')
         # Never publicly visible either way, so there's no public-facing decision for a
         # human to make — auto-approve to keep formulaic civic/generic listings (e.g. City
         # Hall committee meetings) off the review queue instead of piling up unreviewed.
@@ -2925,8 +2955,6 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
 
     events = events_data.get('events', [])
     print(f"  ✓ Found {len(events)} events")
-    if venue.get('prompt_tier', 'full') in PROMPT_FIELDS:
-        classify_event_types(events)  # the smaller prompts don't ask for event_type
     if venue.get('aggregator'):
         events = route_aggregator_events(events, venue_key)
 
@@ -3071,7 +3099,9 @@ def guarded_scrape(venue_key, mode, llm, dry_run):
     skips it for this run. Both are re-raised so scrape_stats logs them (error_kind)."""
     politeness.check_not_suspended(venue_key)
     try:
-        return scrape_venue(venue_key, mode=mode, llm=llm, dry_run=dry_run)
+        events, canceled_count = scrape_venue(venue_key, mode=mode, llm=llm, dry_run=dry_run)
+        assign_event_types(events or [], VENUES[venue_key], llm)
+        return events, canceled_count
     except BlockedPageError as e:
         state = politeness.record_block(venue_key, str(e), url=str(e).rsplit(' at ', 1)[-1], run_id=RUN.get('id'))
         print(f"  ⏸ {VENUES[venue_key]['name']}: {state} after block ({politeness.origin()})")
