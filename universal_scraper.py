@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service as ChromeService
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import TimeoutException, WebDriverException
 import page_trim
 import jsonld_events
 import date_marks
@@ -134,6 +134,7 @@ VENUES = {
         # Hence event_url: drop above.
     },
     "last_concert": {
+        "inactive": "not hosting events; /calendar/ 404s (2026-12-28)",
         "name": "Last Concert Cafe",
         "url": "https://lastconcert.com/calendar/",
         "city": "Houston",
@@ -148,6 +149,7 @@ VENUES = {
         "wait_time": 5
     },
     "713_music_hall": {
+        "schedule_group": "local",  # Vercel blocks Railway, the Mac gets through (2026-12-28)
         # Live Nation site: JSON-LD has every show with its time and Ticketmaster link (2026-12-24).
         "jsonld_events": True,
         "jsonld_url_field": "ticket_url",
@@ -162,6 +164,7 @@ VENUES = {
     },
     "continental_club": {
         "name": "Continental Club Houston",
+        "auto_approve": True,  # eligible on venue health 2026-12-28
         "city": "Houston",
         "state": "TX",
         "timely_calendar_id": "54706359",
@@ -182,6 +185,7 @@ VENUES = {
         "wait_time": 6
     },
     "house_of_blues": {
+        "schedule_group": "local",  # Vercel blocks Railway, the Mac gets through (2026-12-28)
         "name": "House of Blues Houston",
         "auto_approve": True,  # eligible on venue health 2026-12-10
         "url": "https://houston.houseofblues.com/shows",
@@ -244,6 +248,7 @@ VENUES = {
         "allows_multi_day": True,
     },
     "bayou_music_center": {
+        "schedule_group": "local",  # Vercel blocks Railway, the Mac gets through (2026-12-28)
         # Live Nation site: JSON-LD has every show with its time and Ticketmaster link (2026-12-24).
         "jsonld_events": True,
         "jsonld_url_field": "ticket_url",
@@ -375,6 +380,7 @@ VENUES = {
         "venue_instruction": "Extract all live music events. This is a blues and roots music venue.",
     },
     "punchline_htx": {
+        "schedule_group": "local",  # Vercel blocks Railway, the Mac gets through (2026-12-28)
         "name": "Punch Line Houston",
         "auto_approve": True,  # eligible on venue health 2026-12-15
         "url": "https://www.punchlinehtx.com/shows",
@@ -450,6 +456,7 @@ VENUES = {
         "multi_show": True,
     },
     "hotel_lucine": {
+        # Cloudflare challenges Railway and the Mac (2026-12-28): candidate for a manual pass in Chrome.
         "auto_approve": True,  # eligible on venue health 2026-11-17
         "name": "Hotel Lucine",
         "url": "https://www.hotellucine.com/events-calendar/list",
@@ -720,6 +727,7 @@ VENUES = {
         "wait_time": 5,
     },
     "kojak_cafe": {
+        "schedule_group": "local",  # Cloudflare blocks Railway, the Mac gets through (2026-12-28)
         "name": "Kojak Cafe",
         "url": "https://www.kojakcafe.com/events",
         "venue_url": "https://www.kojakcafe.com/",
@@ -784,6 +792,7 @@ VENUES = {
         "wait_time": 5,
     },
     "emos_austin": {
+        "schedule_group": "local",  # Vercel blocks Railway, the Mac gets through (2026-12-28)
         "name": "Emo's Austin",
         "url": "https://emosaustin.com/shows/",
         "city": "Austin",
@@ -791,6 +800,7 @@ VENUES = {
         "wait_time": 5,
     },
     "stubbs_austin": {
+        "schedule_group": "local",  # Vercel blocks Railway, the Mac gets through (2026-12-28)
         # Live Nation site: JSON-LD has every show with its time and Ticketmaster link (2026-12-24).
         "jsonld_events": True,
         "jsonld_url_field": "ticket_url",
@@ -841,6 +851,7 @@ VENUES = {
         "wait_time": 5,
     },
     "hotel_vegas": {
+        # Cloudflare challenges Railway and the Mac (2026-12-28): candidate for a manual pass in Chrome.
         "name": "Hotel Vegas",
         "url": "https://texashotelvegas.com/calendar/",
         "city": "Austin",
@@ -855,6 +866,7 @@ VENUES = {
         "wait_time": 5,
     },
     "scoot_inn_austin": {
+        "schedule_group": "local",  # Vercel blocks Railway, the Mac gets through (2026-12-28)
         # Live Nation site: JSON-LD has every show with its time and Ticketmaster link (2026-12-24).
         "jsonld_events": True,
         "jsonld_url_field": "ticket_url",
@@ -1238,6 +1250,51 @@ def check_canceled_events(venue_key, scraped_events):
 
 class BlockedPageError(Exception):
     """The site served a bot check instead of its page; logged to scrape_stats.error."""
+    status = None
+
+
+class SiteError(Exception):
+    """The site failed to serve its page (server error, error page, unreachable). The venue is
+    skipped this run (no LLM, no cancellation check) and logged in scrape_stats; never suspended."""
+    def __init__(self, kind, url, status=None, detail=None):
+        self.kind, self.url, self.status = kind, url, status
+        super().__init__(f"{detail or kind.replace('_', ' ')}{f' (HTTP {status})' if status else ''} at {url}")
+
+
+# Text of short error pages served with a 200 (or no readable status).
+SITE_ERROR_TEXT = ('something went wrong', 'heavy load', 'service unavailable', 'bad gateway',
+                   'internal server error', 'gateway timeout', 'temporarily unavailable')
+SITE_ERROR_MAX_CHARS = 2000
+
+
+def check_response(status, html, url):
+    """Raise BlockedPageError or SiteError for a failed page load; status 0 means unknown."""
+    if status in (403, 429):
+        e = BlockedPageError(f"HTTP {status} at {url}")
+        e.status = status
+        raise e
+    if status >= 500:
+        raise SiteError('server_error', url, status)
+    if status in (404, 410):
+        raise SiteError('not_found', url, status)
+    text = BeautifulSoup(html, 'html.parser').get_text(' ', strip=True) if html else ''
+    if len(text) < SITE_ERROR_MAX_CHARS:
+        hit = next((p for p in SITE_ERROR_TEXT if p in text.lower()), None)
+        if hit:
+            raise SiteError('error_page', url, status or None, f"Error page ('{hit}')")
+
+
+def fetch_url(url, **kwargs):
+    """requests.get for venue fetches: a failed request or HTTP error raises SiteError/BlockedPageError."""
+    politeness.before_fetch(url)
+    try:
+        r = requests.get(url, **kwargs)
+    except requests.RequestException as e:
+        raise SiteError('connection', url, detail=f"{type(e).__name__}") from e
+    if r.status_code >= 400:
+        check_response(r.status_code, '', url)
+        raise SiteError('http_error', url, r.status_code)
+    return r
 
 
 def is_bot_challenge(html):
@@ -1338,6 +1395,11 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
             # Keep whatever loaded; a hung page otherwise blocks for Chrome's 300s default.
             print(f"  Page load passed {load_timeout or PAGE_LOAD_TIMEOUT}s, using what loaded so far")
             driver.execute_script("window.stop();")
+        except WebDriverException as e:
+            err = re.search(r'net::(ERR_\w+)', str(e))
+            if err:
+                raise SiteError('connection', url, detail=err.group(1)) from e
+            raise
         time.sleep(wait_time)
         if wait_for:  # a late-loading widget: wait for its first element to appear
             from selenium.webdriver.support.ui import WebDriverWait
@@ -1386,6 +1448,9 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
                 raise BlockedPageError(f"{challenge} challenge at {page_url}")
             if is_blank_page(html):
                 raise BlockedPageError(f"Blank page at {page_url}")
+            status = driver.execute_script(
+                "var n = performance.getEntriesByType('navigation')[0]; return n ? (n.responseStatus || 0) : 0")
+            check_response(status or 0, html, page_url)
 
             if debug:
                 filename = page_url.split('//')[-1].replace('/', '_') + '.html'
@@ -1614,8 +1679,7 @@ def scrape_timely_api(venue_config, mode='daily'):
         
         try:
             print(f"  Fetching: {url}")
-            politeness.before_fetch(url)
-            response = requests.get(url, timeout=10, headers={
+            response = fetch_url(url, timeout=10, headers={
                 'Accept': 'application/json',
                 'User-Agent': 'Mozilla/5.0',
                 'Referer': 'https://events.timely.fun/uggqcowo/posterboard',
@@ -1676,9 +1740,10 @@ def scrape_timely_api(venue_config, mode='daily'):
                 break
             page += 1
             
-        except Exception as e:
-            print(f"  ✗ Timely API error (page {page}): {e}")
-            break
+        except SiteError:
+            raise
+        except ValueError as e:  # not JSON: an error page; a partial read would look like cancellations
+            raise SiteError('error_page', url, detail=f"Timely API page {page} not JSON") from e
     
     classify_event_types(events)
     for event in events:
@@ -1900,21 +1965,16 @@ def ajax_scrape(venue_config, mode='daily'):
     try:
         while True:
             url = ajax_url.format(offset=offset)
-            politeness.before_fetch(url)
-            r = requests.get(
-                url,
-                params=params,
-                headers=headers,
-                timeout=15
-            )
+            r = fetch_url(url, params=params, headers=headers, timeout=15)
             print(f"  Debug: offset={offset}, response length={len(r.text)}, status={r.status_code}")
             if not r.text.strip():
                 break
             all_html += r.text
             offset += increment
+    except SiteError:
+        raise
     except Exception as e:
-        print(f"  ✗ AJAX fetch error: {e}")
-        return []
+        raise SiteError('error_page', url, detail=f"AJAX read failed: {type(e).__name__}") from e
     
     print(f"  ✓ Fetched {offset} events worth of HTML via AJAX")
     events_data = extract_events_with_llm_raw(
@@ -1951,13 +2011,13 @@ def scrape_google_ics(venue_config, mode='daily'):
     end_date = today + timedelta(days=days_out)
 
     try:
-        politeness.before_fetch(ical_url)
-        response = requests.get(ical_url, timeout=15, headers={'User-Agent': 'Mozilla/5.0'})
+        response = fetch_url(ical_url, timeout=15, headers={'User-Agent': 'Mozilla/5.0'})
         cal = Calendar.from_ical(response.content)
         all_events = recurring_ical_events.of(cal).between(today, end_date)
-    except Exception as e:
-        print(f"  ✗ ICS fetch error: {e}")
-        return []
+    except SiteError:
+        raise
+    except Exception as e:  # not a calendar: an error page
+        raise SiteError('error_page', ical_url, detail=f"iCal feed unreadable: {type(e).__name__}") from e
 
     events = []
 
@@ -3007,13 +3067,17 @@ POLITE_GROUP = 'polite'
 
 
 def guarded_scrape(venue_key, mode, llm, dry_run):
-    """scrape_venue, skipped while the venue is suspended; a block suspends it (see politeness.py)."""
+    """scrape_venue, skipped while the venue is suspended; a block suspends it and a site error
+    skips it for this run. Both are re-raised so scrape_stats logs them (error_kind)."""
     politeness.check_not_suspended(venue_key)
     try:
         return scrape_venue(venue_key, mode=mode, llm=llm, dry_run=dry_run)
     except BlockedPageError as e:
         state = politeness.record_block(venue_key, str(e), url=str(e).rsplit(' at ', 1)[-1], run_id=RUN.get('id'))
         print(f"  ⏸ {VENUES[venue_key]['name']}: {state} after block ({politeness.origin()})")
+        raise
+    except SiteError as e:
+        print(f"  ↷ {VENUES[venue_key]['name']}: site error, skipped this run ({e})")
         raise
 
 
@@ -3026,9 +3090,9 @@ def scrape_all_venues(mode='daily', llm=DEFAULT_LLM, auto_approve=False, group=N
     schedules is then just a config edit, not new infra.
     """
     venue_keys = [k for k, v in VENUES.items() if v.get('schedule_group') != POLITE_GROUP
-                  and (mode == 'weekly' or v.get('schedule_group') != LOCAL_GROUP)]
+                  and (mode == 'weekly' or v.get('schedule_group') != LOCAL_GROUP) and not v.get('inactive')]
     if group:
-        venue_keys = [k for k, v in VENUES.items() if v.get('schedule_group') == group]
+        venue_keys = [k for k, v in VENUES.items() if v.get('schedule_group') == group and not v.get('inactive')]
         if not venue_keys:
             groups = sorted({v['schedule_group'] for v in VENUES.values() if v.get('schedule_group')})
             print(f"✗ No venues tagged with schedule_group '{group}'")
@@ -3055,7 +3119,8 @@ def scrape_all_venues(mode='daily', llm=DEFAULT_LLM, auto_approve=False, group=N
             print(f"✗ Error scraping {VENUES[venue_key]['name']}: {e}")
             if not dry_run:
                 try:
-                    log_scrape_stats(VENUES[venue_key]['name'], mode, {}, 0, error=f"{type(e).__name__}: {e}")
+                    log_scrape_stats(VENUES[venue_key]['name'], mode, {}, 0, error=f"{type(e).__name__}: {e}",
+                                     error_kind=error_kind(e))
                 except Exception as log_err:
                     print(f"  ⚠ Could not record the failure: {log_err}")
     return all_events
@@ -4062,7 +4127,41 @@ def save_to_database(events, mode='daily', auto_approve=False):
         'flagged': flagged
     }
 
-def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None):
+INACTIVE_CHECK = 'inactive_check'
+DATE_MENTION = re.compile(r'\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b', re.I)
+
+
+def check_inactive_venues(dry_run=False):
+    """Load each inactive venue's page (no LLM, no suspension) and log it, so scrape_check can show one coming back.
+    events_read holds the page's distinct date mentions (e.g. "Jan 9")."""
+    for key, v in VENUES.items():
+        if not v.get('inactive'):
+            continue
+        VENUE_RUN.clear()
+        VENUE_RUN['started'] = time.time()
+        err = None
+        try:
+            text, _ = scrape_page(v['url'], wait_time=v.get('wait_time', 3))
+            VENUE_RUN['page_chars'] = len(text)
+            VENUE_RUN['events_read'] = len({m.lower() for m in DATE_MENTION.findall(text)})
+            print(f"  {v['name']} (inactive): {len(text)} chars, {VENUE_RUN['events_read']} date mentions")
+        except Exception as e:
+            err = e
+            print(f"  {v['name']} (inactive): {e}")
+        if not dry_run:
+            try:
+                log_scrape_stats(v['name'], INACTIVE_CHECK, {}, error=f"{type(err).__name__}: {err}" if err else None,
+                                 error_kind=error_kind(err) if err else None)
+            except Exception as log_err:
+                print(f"  ⚠ Could not record the check: {log_err}")
+
+
+def error_kind(e):
+    """scrape_stats.error_kind for a failed venue: a block, a site error, or anything else."""
+    return 'block' if isinstance(e, BlockedPageError) else 'site_error' if isinstance(e, SiteError) else 'other'
+
+
+def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None, error_kind=None):
     if not DATABASE_URL:
         return
     conn = get_db_connection()
@@ -4085,7 +4184,7 @@ def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None):
         c.execute(f'''ALTER TABLE scrape_stats ADD COLUMN IF NOT EXISTS {col} INTEGER DEFAULT 0''')
     for col, kind in (('run_id', 'TEXT'), ('run_source', 'TEXT'), ('duration_s', 'REAL'), ('events_read', 'INTEGER'),
                       ('page_chars', 'INTEGER'), ('skipped_unchanged', 'BOOLEAN DEFAULT FALSE'),
-                      ('date_marks', 'INTEGER')):
+                      ('date_marks', 'INTEGER'), ('error_kind', 'TEXT')):
         c.execute(f"ALTER TABLE scrape_stats ADD COLUMN IF NOT EXISTS {col} {kind}")
     llm = LLM_STATS.pop(venue_name, {})
     started = VENUE_RUN.get('started')
@@ -4105,8 +4204,8 @@ def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None):
          new_events, canceled_events, total_pending, scrape_mode, updated_events, date_corrections,
          content_changes, splits, error, link_changes, unstable_reads,
          llm_calls, llm_input_tokens, llm_output_tokens, llm_truncations, llm_unparsed,
-         run_id, run_source, duration_s, events_read, page_chars, skipped_unchanged, date_marks)
-        VALUES ({', '.join([ph] * 28)})''',
+         run_id, run_source, duration_s, events_read, page_chars, skipped_unchanged, date_marks, error_kind)
+        VALUES ({', '.join([ph] * 29)})''',
         (today, venue_name,
          stats.get('inserted', 0) + stats.get('skipped', 0),
          row[0], row[2],
@@ -4125,7 +4224,7 @@ def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None):
          llm.get('truncated', 0), llm.get('unparsed', 0),
          RUN['id'], RUN['source'], round(time.time() - started, 1) if started else None,
          VENUE_RUN.get('events_read'), VENUE_RUN.get('page_chars'), VENUE_RUN.get('skipped_unchanged', False),
-         VENUE_RUN.get('date_marks')))
+         VENUE_RUN.get('date_marks'), error_kind if error else None))
     conn.commit()
     conn.close()
 
@@ -4439,6 +4538,8 @@ if __name__ == "__main__":
                         help='Compare unified-matching shadow decisions with the legacy path (read-only)')
     parser.add_argument('--check-arena-dates', action='store_true',
                         help="Compare active Arena rows' dates with the dates in their links (read-only)")
+    parser.add_argument('--check-inactive', action='store_true',
+                        help='Load inactive venues\' pages (no LLM) and log what they show, then exit')
     parser.add_argument('--leak-report', action='store_true',
                         help='List active same-day pairs the scorer says are unlinked duplicates (read-only)')
     args = parser.parse_args()
@@ -4464,6 +4565,10 @@ if __name__ == "__main__":
         _conn.close()
 
     init_db()
+
+    if args.check_inactive:
+        check_inactive_venues(dry_run=args.dry_run)
+        exit(0)
 
     if args.detect_duplicates:
         print(f"=== Duplicate Detection {'[DRY RUN] ' if args.dry_run else ''}===\n")
@@ -4508,11 +4613,18 @@ if __name__ == "__main__":
                 detect_existing_duplicates(dry_run=False)
                 detect_url_date_conflicts(dry_run=False)
 
+        # Inactive venues get a page check on the Mac's weekly run (fewer blocks than Railway).
+        if args.mode == 'weekly' and args.group == LOCAL_GROUP and not args.dry_run:
+            print("\n=== Inactive venue check ===")
+            check_inactive_venues()
+
         if args.venue:
             if args.venue not in VENUES:
                 print(f"✗ Unknown venue key: {args.venue}")
                 print(f"  Available: {', '.join(VENUES.keys())}")
             else:
+                if VENUES[args.venue].get('inactive'):  # scheduled runs skip it; an explicit run still scrapes
+                    print(f"⚠ {VENUES[args.venue]['name']} is inactive: {VENUES[args.venue]['inactive']}")
                 RUN['planned'] = 1
                 VENUE_RUN['started'] = time.time()
                 try:

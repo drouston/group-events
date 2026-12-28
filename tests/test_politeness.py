@@ -100,6 +100,50 @@ def test_guarded_scrape_suspends_then_skips():
         us.scrape_venue = real
 
 
+def test_check_response():
+    def kind(status, html=''):
+        try:
+            us.check_response(status, html, 'https://x/')
+        except us.SiteError as e:
+            return e.kind
+        except us.BlockedPageError as e:
+            return f'block {e.status}'
+        return None
+    assert kind(200, '<html><body><p>Shows</p></body></html>') is None
+    assert kind(0, '<html><body>' + 'Concert listing ' * 200 + '</body></html>') is None
+    assert kind(503) == 'server_error' and kind(500) == 'server_error' and kind(404) == 'not_found'
+    assert kind(403) == 'block 403' and kind(429) == 'block 429'
+    assert kind(200, '<html><body>This website is under heavy load (queue full)</body></html>') == 'error_page'
+    assert kind(0, '<p>We are sorry, but something went wrong (500)</p>') == 'error_page'
+
+
+def test_site_error_skips_without_suspending():
+    fresh()
+    key = next(iter(us.VENUES))
+    real = us.scrape_venue
+
+    def down(*a, **k):
+        raise us.SiteError('server_error', 'https://x/events', 503)
+    us.scrape_venue = down
+    try:
+        for _ in range(2):
+            try:
+                us.guarded_scrape(key, 'daily', 'haiku', True)
+                assert False
+            except us.SiteError:
+                pass                                   # skipped this run, never VenueSuspended
+        assert pol.suspension(key) is None
+    finally:
+        us.scrape_venue = real
+
+
+def test_error_kind():
+    assert us.error_kind(us.BlockedPageError('Cloudflare challenge at https://x/')) == 'block'
+    assert us.error_kind(us.SiteError('server_error', 'https://x/', 503)) == 'site_error'
+    assert us.error_kind(ValueError('x')) == 'other'
+    assert str(us.SiteError('server_error', 'https://x/', 503)) == 'server error (HTTP 503) at https://x/'
+
+
 def test_robots_review():
     text = '''User-agent: *
 Content-Signal: search=yes,ai-train=no,use=reference

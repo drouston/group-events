@@ -1359,7 +1359,7 @@ def venue_health_data():
     venue_to_last_run = {}
     try:
         c.execute("SELECT venue, MAX(scrape_date) FROM scrape_stats WHERE error IS NULL "
-                  "AND scrape_mode != 'leak_monitor' GROUP BY venue")
+                  "AND scrape_mode NOT IN ('leak_monitor', 'inactive_check') GROUP BY venue")
         venue_to_last_run = dict(c.fetchall())
     except Exception:
         if DATABASE_URL:
@@ -1369,7 +1369,7 @@ def venue_health_data():
     venue_to_errors = {}
     try:
         week_ago = (datetime.now(CENTRAL).date() - timedelta(days=7)).isoformat()
-        c.execute(f"SELECT venue, error, COALESCE(splits, 0), COALESCE(unstable_reads, 0) FROM scrape_stats WHERE scrape_date >= {'%s' if DATABASE_URL else '?'} ORDER BY id",
+        c.execute(f"SELECT venue, error, COALESCE(splits, 0), COALESCE(unstable_reads, 0) FROM scrape_stats WHERE scrape_date >= {'%s' if DATABASE_URL else '?'} AND scrape_mode != 'inactive_check' ORDER BY id",
                   (week_ago,))
         for venue, err, splits, unstable in c.fetchall():
             e = venue_to_errors.setdefault(venue, {'errors_7d': 0, 'last_error': None, 'splits_7d': 0, 'unstable_7d': 0})

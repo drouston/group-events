@@ -31,6 +31,8 @@ STUCK_HOURS = 15
 # Short read: below this share of the venue's 30-day median, when the median is at least MIN_MEDIAN.
 SHORT_SHARE = 0.5
 MIN_MEDIAN = 6
+# Fetch problems on this many distinct days in a week get their own line.
+REPEAT_PROBLEM_DAYS = 3
 # A page under this many characters is likely empty, blocked or missing its events widget.
 TINY_PAGE = 1000
 # A page skipped as unchanged on every run for this many days (a stuck page hides behind the hash check).
@@ -81,7 +83,7 @@ def check_runs(c, since):
 
 
 def check_venues(c, since_date, write):
-    out = {'health_changes': [], 'blocked': [], 'errors': [], 'llm_unreadable': [], 'llm_cut_off': [],
+    out = {'health_changes': [], 'blocked': [], 'site_errors': [], 'errors': [], 'repeat_problems': [], 'llm_unreadable': [], 'llm_cut_off': [],
            'short_reads': [], 'short_pages': [], 'tiny_pages': [], 'unchanged_pages': [], 'captures': [], 'capture_requests': [],
            'approve_on_ineligible': [], 'approve_off_eligible': [], 'unstable': [], 'not_run': []}
     stat_cols = [r[0] for r in q(c, "SELECT column_name FROM information_schema.columns WHERE table_name='scrape_stats'")]
@@ -91,7 +93,7 @@ def check_venues(c, since_date, write):
              if has_new else ', NULL, NULL, 0')
     rows = q(c, f'''SELECT scrape_date, venue, scrape_mode, total_scraped, error, COALESCE(splits, 0),
                            COALESCE(unstable_reads, 0), COALESCE(llm_truncations, 0){extra}
-                    FROM scrape_stats WHERE scrape_mode != 'leak_monitor' AND scrape_date >= %s ORDER BY id''',
+                    FROM scrape_stats WHERE scrape_mode NOT IN ('leak_monitor', 'inactive_check') AND scrape_date >= %s ORDER BY id''',
              ((datetime.fromisoformat(since_date) - timedelta(days=30)).date().isoformat(),))
     history = defaultdict(list)
     pages = defaultdict(list)
@@ -102,7 +104,8 @@ def check_venues(c, since_date, write):
         if recent:
             if error:
                 blocked = 'BlockedPageError' in error or 'challenge' in error
-                (out['blocked'] if blocked else out['errors']).append(
+                bucket = 'blocked' if blocked else 'site_errors' if error.startswith('SiteError') else 'errors'
+                out[bucket].append(
                     dict(venue=venue + local, date=date, mode=mode, error=error[:200]))
             if unparsed:
                 out['llm_unreadable'].append(dict(venue=venue, date=date, responses=unparsed))
@@ -141,12 +144,12 @@ def check_venues(c, since_date, write):
 
     data = rd.venue_health_data()
     today = datetime.now(rd.CENTRAL).date().isoformat()
-    configured = {v['name'] for v in VENUES.values()}
+    configured = {v['name'] for v in VENUES.values() if not v.get('inactive')}
     for v in data['venues']:
         if v['venue'] in configured and (v.get('days_since') is None or v['days_since'] > 2):
             out['not_run'].append(dict(venue=v['venue'], last_run=v.get('last_scraped_label')))
     # Auto-approve config vs. eligibility. An explicit "auto_approve": False is a deliberate hold.
-    by_name = {v['name']: v for v in VENUES.values()}
+    by_name = {v['name']: v for v in VENUES.values() if not v.get('inactive')}
     for v in data['venues']:
         cfg = by_name.get(v['venue'])
         if not cfg:
@@ -169,6 +172,35 @@ def check_venues(c, since_date, write):
                                  reason=r, review_after=ra, due=bool(ra and ra <= today))
                             for k, o, s, r, ra in q(c, """SELECT venue_key, origin, since, reason, review_after
                                 FROM venue_blocks WHERE state = 'suspended' ORDER BY review_after, venue_key""")]
+    # Venues whose fetch failed (block or site error, either origin) on several days this week.
+    # Rows from before error_kind existed are matched by their error text.
+    week = (datetime.now(rd.CENTRAL).date() - timedelta(days=7)).isoformat()
+    for venue, days, n, kinds in q(c, '''SELECT venue, COUNT(DISTINCT scrape_date), COUNT(*), STRING_AGG(DISTINCT kind, ', ')
+                                    FROM (SELECT venue, scrape_date, COALESCE(error_kind, CASE
+                                            WHEN error LIKE 'BlockedPageError%%' THEN 'block'
+                                            WHEN error LIKE 'SiteError%%' THEN 'site_error' END) AS kind
+                                          FROM scrape_stats WHERE error IS NOT NULL AND scrape_date >= %s
+                                            AND scrape_mode != 'inactive_check') f
+                                    WHERE kind IS NOT NULL GROUP BY venue
+                                    HAVING COUNT(DISTINCT scrape_date) >= %s ORDER BY 2 DESC''',
+                                 (week, REPEAT_PROBLEM_DAYS)):
+        out['repeat_problems'].append(dict(venue=venue, days=days, count=n, kinds=kinds))
+    # Inactive venues: the latest weekly page check (universal_scraper.check_inactive_venues).
+    out['inactive'] = []
+    latest, before = {}, {}
+    for v, d, n, chars, err in q(c, '''SELECT venue, scrape_date, events_read, page_chars, error
+            FROM scrape_stats WHERE scrape_mode = 'inactive_check' ORDER BY id'''):
+        if v in latest:
+            before[v] = latest[v]
+        latest[v] = (d, n, chars, err)
+    for cfg in VENUES.values():
+        if cfg.get('inactive'):
+            d, n, chars, err = latest.get(cfg['name'], (None, None, None, None))
+            prev = before.get(cfg['name'])
+            prev_dates = 0 if not prev or prev[3] else (prev[1] or 0)  # a failed or missing check counts as none
+            out['inactive'].append(dict(venue=cfg['name'], reason=cfg['inactive'], checked=d, dates=n, chars=chars,
+                                        error=(err or '').split(' at http')[0][:120] or None,
+                                        maybe_back=bool(d and not err and (n or 0) > prev_dates)))
     if not table_exists(c, 'venue_health_log'):
         if write:
             c.execute('''CREATE TABLE venue_health_log (snap_date TEXT, venue TEXT, health TEXT, reasons TEXT,
@@ -273,12 +305,27 @@ def render(report):
         L.append(f"- {h['venue']}: {h['was']} → **{h['now']}** ({', '.join(h['reasons']) or 'clear'})")
     if venues.get('health_note'):
         L.append(f"- {venues['health_note']}")
-    for key, label in (('blocked', 'Blocked'), ('errors', 'Error')):
+    for key, label in (('blocked', 'Blocked'), ('site_errors', 'Site error, skipped'), ('errors', 'Error')):
         grouped = defaultdict(list)
         for e in venues[key]:
             grouped[(e['venue'], e['error'].split(' at http')[0])].append(f"{e['date'][5:]} {e['mode']}")
         for (venue, err), runs in grouped.items():
             L.append(f"- **{label}:** {venue}: {err} ({', '.join(runs)})")
+    for e in venues.get('repeat_problems', []):
+        L.append(f"- **Fetch problems on {e['days']} of the last 7 days:** {e['venue']} ({e['count']}x: {e['kinds']}; "
+                 f"`python3 politeness.py problems`)")
+    for e in venues.get('inactive', []):
+        if e['maybe_back']:
+            L.append(f"- **Inactive venue may be back:** {e['venue']}: page lists {e['dates']} dates, more than last check "
+                     f"({e['chars']} chars, checked {e['checked'][5:]}); check the site, then remove `inactive`")
+    quiet = []
+    for e in venues.get('inactive', []):
+        if not e['checked']:
+            quiet.append(f"{e['venue']} (not checked yet)")
+        elif not e['maybe_back']:
+            quiet.append(f"{e['venue']} ({e['error'] or str(e['dates']) + ' dates'}, {e['checked'][5:]})")
+    if quiet:
+        L.append(f"- Inactive, still quiet: {', '.join(quiet)}")
     for e in venues['llm_unreadable']:
         L.append(f"- **LLM output unreadable:** {e['venue']} {e['date']} ({e['responses']} response(s))")
     for e in venues['llm_cut_off']:
@@ -380,6 +427,9 @@ def summary(report):
     if suspended:
         due = sum(e['due'] for e in v['suspended'])
         parts.append(f"{len(suspended)} suspended" + (f" ({due} due for review)" if due else ''))
+    site = {e['venue'] for e in v.get('site_errors', [])}
+    if site:
+        parts.append(f"{len(site)} site errors")
     errors = {e['venue'] for e in v['errors']}
     if errors:
         parts.append(f"{len(errors)} errors")

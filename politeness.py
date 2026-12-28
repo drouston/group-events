@@ -8,6 +8,10 @@ Blocks (venue_blocks, one row per venue and origin):
     are still recorded. 'active' is the normal state: the next block suspends again.
   - origin 'all' applies everywhere (a manual suspension).
 
+Fetch problems are scrape_stats rows with an error_kind: 'block' (challenge, blank page, HTTP
+403/429) or 'site_error' (server error, not found, error page, unreachable). A site error skips
+the venue for that run only; it never suspends.
+
 Domain policy (a venue's "politeness" setting, applied to every fetch to its domains):
   {"crawl_delay": seconds between requests, "daily_page_budget": requests per UTC day}
 
@@ -17,6 +21,7 @@ CLI:
   python3 politeness.py resume <venue> [--origin ...]        back to normal; the next block suspends
   python3 politeness.py allow <venue> [--until DATE] [--origin ...]   scrape through blocks
   python3 politeness.py requests [--days N]                  per-domain request counts
+  python3 politeness.py problems [--days N]                  blocks and site errors (scrape_stats)
   python3 politeness.py robots <url>                         onboarding review of robots.txt
 """
 import argparse
@@ -164,6 +169,31 @@ def list_blocks():
                      FROM venue_blocks ORDER BY state DESC, venue_key, origin''')
         return [dict(zip(('venue_key', 'origin', 'state', 'since', 'last_blocked', 'reason', 'review_after',
                           'allow_until', 'note'), r)) for r in c.fetchall()]
+    finally:
+        conn.close()
+
+
+def problem_summary(days=7):
+    """Failed fetches per venue and run source over the last N days (scrape_stats), most recent first."""
+    since = (datetime.now(timezone.utc).date() - timedelta(days=days)).isoformat()
+    conn, ph = _connect()
+    try:
+        c = conn.cursor()
+        c.execute(f'''SELECT venue, run_source, kind, scrape_date, error FROM (
+                        SELECT id, venue, run_source, scrape_date, error, COALESCE(error_kind, CASE
+                          WHEN error LIKE 'BlockedPageError%%' THEN 'block' WHEN error LIKE 'SiteError%%' THEN 'site_error'
+                          END) AS kind FROM scrape_stats WHERE error IS NOT NULL AND scrape_date >= {ph}
+                            AND scrape_mode != 'inactive_check') f
+                      WHERE kind IN ('block', 'site_error') ORDER BY id''', (since,))
+        out = {}
+        for venue, source, kind, day, error in c.fetchall():
+            r = out.setdefault((venue, source), {'venue': venue, 'source': source, 'count': 0, 'kinds': [], 'days': set()})
+            r['count'] += 1
+            r['days'].add(day)
+            if kind not in r['kinds']:
+                r['kinds'].append(kind)
+            r['last'], r['detail'] = day, error
+        return sorted(out.values(), key=lambda r: r['last'], reverse=True)
     finally:
         conn.close()
 
@@ -324,6 +354,8 @@ def main():
             s.add_argument('--until', help='YYYY-MM-DD; omit to allow permanently')
     s = sub.add_parser('requests')
     s.add_argument('--days', type=int, default=7)
+    s = sub.add_parser('problems')
+    s.add_argument('--days', type=int, default=7)
     s = sub.add_parser('robots')
     s.add_argument('url')
     a = ap.parse_args()
@@ -356,6 +388,10 @@ def main():
         for r in c.fetchall():
             print(f"{r[0]:32} {r[1]}  {r[2]:4}  last {r[3]}")
         conn.close()
+    elif a.cmd == 'problems':
+        for r in problem_summary(a.days):
+            print(f"{r['venue']:32} {r['source'] or '':22} {r['count']:3}x  {', '.join(r['kinds']):18} "
+                  f"last {r['last']}  {(r['detail'] or '')[:120]}")
     elif a.cmd == 'robots':
         _print_review(robots_review(a.url))
 
