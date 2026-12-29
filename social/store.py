@@ -15,8 +15,9 @@ PH = '%s' if IS_PG else '?'
 REVIEW_REQUIRED = {
     ('HOU', 'weekend'): True, ('HOU', 'tonight'): True, ('HOU', 'week'): True,
     ('ATX', 'weekend'): True, ('ATX', 'tonight'): True, ('ATX', 'week'): True,
+    ('DFW', 'weekend'): True, ('DFW', 'tonight'): True, ('DFW', 'week'): True,
 }
-ENABLED_CITIES = ['HOU', 'ATX']
+ENABLED_CITIES = ['HOU', 'ATX']  # add 'DFW' once it has approved events
 
 # pending_review -> approved -> published; rejected, skipped (too few events), canceled (after approval).
 STATUSES = ('pending_review', 'approved', 'published', 'rejected', 'skipped', 'canceled')

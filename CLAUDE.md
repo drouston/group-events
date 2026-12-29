@@ -5,7 +5,7 @@
 ## Project Overview
 A Houston-focused events aggregator that scrapes venue websites, uses LLM extraction, and presents events on a public calendar with an internal review dashboard.
 
-**Live URLs:** houeventlist.com (Houston, live) — atxeventlist.com (Austin, in progress)
+**Live URLs:** houeventlist.com (Houston, live) — atxeventlist.com (Austin, in progress) — dfweventlist.com (Dallas-Fort Worth, code in place; domain not connected yet)
 **Deployed on:** Railway
 **Repo:** Big-Junk:group-events
 

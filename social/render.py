@@ -22,7 +22,9 @@ CITIES = {
     'HOU': {'code': 'HOU', 'name': 'Houston', 'handle': 'houeventlist', 'domain': 'houeventlist.com',
             'tz': 'America/Chicago', 'prev': None, 'next': 'ATX'},
     'ATX': {'code': 'ATX', 'name': 'Austin', 'handle': 'atxeventlist', 'domain': 'atxeventlist.com',
-            'tz': 'America/Chicago', 'prev': 'HOU', 'next': None},
+            'tz': 'America/Chicago', 'prev': 'HOU', 'next': None},  # next: 'DFW' once it posts
+    'DFW': {'code': 'DFW', 'name': 'Dallas-Fort Worth', 'handle': 'dfweventlist', 'domain': 'dfweventlist.com',
+            'tz': 'America/Chicago', 'prev': 'ATX', 'next': None},
 }
 
 # Post type -> theme, cover template, labels.

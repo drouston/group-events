@@ -49,6 +49,7 @@ def get_allowed_cities():
 HOST_CITY_BRANDING = {
     'houeventlist.com': {'abbr': 'HOU', 'name': 'Houston'},
     'atxeventlist.com': {'abbr': 'ATX', 'name': 'Austin'},
+    'dfweventlist.com': {'abbr': 'DFW', 'name': 'Dallas-Fort Worth'},
 }
 DEFAULT_CITY_BRANDING = {'abbr': 'HOU', 'name': 'Houston'}
 
