@@ -227,8 +227,9 @@ continental_club_austin # Continental Club Austin + Continental Gallery (Timely 
 cboys                 # C-Boy's Heart & Soul (Timely API)
 hole_in_the_wall      # Hole in the Wall (Prekindle widget URL)
 saxon_pub             # Saxon Pub (JSON-LD from Events Calendar month pages)
+white_horse_austin    # White Horse (eventscalendar.co widget, clicked through by week)
 ```
-See [VENUES.md](VENUES.md) for platform/config detail and capture-quality notes per venue. One more Austin venue (`white_horse_austin`) has config in place but isn't onboarded yet — see VENUES.md's "Austin — needs follow-up work" section.
+See [VENUES.md](VENUES.md) for platform/config detail and capture-quality notes per venue.
 
 ---
 
@@ -380,6 +381,11 @@ Idea from the 2026-07-30 Heights Theater date-drift cleanup: some ticket platfor
 - Venues (2026-12-24): Cap City, 713 Music Hall, Bayou Music Center, Stubb's, Scoot Inn (Live Nation sites; `jsonld_url_field: ticket_url`), Main Street Crossing (artist-page links, evidence only), The End. Survey of the rest: Prekindle pages (Heights, Old Quarter, Bad Astronaut, Hole in the Wall) have JSON-LD but dates only, no times, so they stay on the page read; House of Blues, Punch Line, Riot and Numbers markup is partial.
 - `jsonld_month_pages` (2026-12-28): read the JSON-LD of each `month_url` page (`months`) instead of the single `url`, for month-view calendars whose markup covers only the month shown; events repeated on neighboring months' grids are de-duplicated. Saxon Pub (The Events Calendar month view): the markup matched the grid exactly. Cap City keeps the single page (its markup holds every show).
 - Cap City first (255 shows through Nov 2027, per-show `/shows/` links, `ticket_url: key`). Its old rows were deleted and re-onboarded 2026-12-24 (backup `debug_exports/backups/cap_city_events_20261224.json`): the Dec 2 read had dated December shows a month late.
+
+### eventscalendar.co widget (2026-12-28)
+- `"eventscalendar_widget": {"weeks": N, "skip_titles": [regex]}` reads the eventscalendar.co "Events Calendar" Wix app (not The Events Calendar WordPress plugin) in a live browser (`eventscalendar_widget.py`, `scrape_eventscalendar_venue`), no LLM. The widget sits in a shadow root inside an iframe and shows one day of a week strip at a time: `walk` clicks each day that has events, then the next-week arrow; `read_events` parses title, full date and time span.
+- Each next-week click fetches that week's data, so it goes through `politeness.before_fetch` for the venue's URL (crawl delay, daily budget). A widget that fails to load or respond raises `SiteError` (venue skipped, no cancellations); a short read (`jsonld_problem`'s rules) does too, since there's no page read to fall back on.
+- Venues: White Horse (186 events over 8 weeks in ~32s). Its class names (`cl-view-week…`, `cl-event-list…`) are the widget's own; a change there shows as a site error or short read.
 
 ### Date marks (2026-12-26)
 - `"date_marks": True` writes a calendar platform's machine-readable dates into the page text before the LLM reads it (`date_marks.py`, called from `html_to_text`): `[date: 2026-12-04]`, with a time when the markup has one and `to <end>` for runs. A list of platform names limits it (`["formidable"]`).

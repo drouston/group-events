@@ -20,6 +20,7 @@ from selenium.common.exceptions import TimeoutException, WebDriverException
 import page_trim
 import jsonld_events
 import date_marks
+import eventscalendar_widget
 import politeness
 import venue_registry
 from bs4 import BeautifulSoup
@@ -894,8 +895,9 @@ VENUES = {
         "url": "https://thewhitehorseaustin.com/calendar-1",
         "city": "Austin",
         "state": "TX",
-        "wait_time": 12,
-        "scroll_count": 3,
+        "wait_time": 8,
+        # eventscalendar.co widget, one day of a week strip at a time; the nightly "$5 Cover" listing is a house notice.
+        "eventscalendar_widget": {"weeks": 8, "skip_titles": [r"^\$\d+ cover$"]},
     },
     "broken_spoke": {
         "name": "Broken Spoke",
@@ -903,6 +905,8 @@ VENUES = {
         "city": "Austin",
         "state": "TX",
         "wait_time": 5,
+        # The calendar has no show links; the only one is a promo block's band site, copied onto that band's rows.
+        "link_trust": {"ticket_url": "drop", "event_url": "drop"},
     },
     "saxon_pub": {
         "name": "Saxon Pub",
@@ -1815,6 +1819,47 @@ def scrape_jsonld_venue(venue_key, venue_config):
     statuses = Counter(e['event_status'] for e in events if e['event_status'] != 'scheduled')
     print(f"  ✓ Read {len(events)} events from JSON-LD" + (f" ({dict(statuses)})" if statuses else ''))
     return events, page
+
+
+def scrape_eventscalendar_venue(venue_key, venue_config):
+    """Events from an eventscalendar.co widget, read by clicking through its week strip
+    (eventscalendar_widget.py). Each next-week click counts as a fetch for the venue's politeness."""
+    url = venue_config['url']
+    settings = venue_config.get('eventscalendar_widget') or {}
+    print(f"Fetching {url} (eventscalendar widget, {settings.get('weeks', 8)} weeks)...")
+    politeness.before_fetch(url)
+    driver, service = _open_driver()
+    try:
+        try:
+            driver.get(url)
+        except TimeoutException:
+            driver.execute_script("window.stop();")
+        except WebDriverException as e:
+            err = re.search(r'net::(ERR_\w+)', str(e))
+            if err:
+                raise SiteError('connection', url, detail=err.group(1)) from e
+            raise
+        time.sleep(venue_config.get('wait_time', 3))
+        challenge = is_bot_challenge(driver.page_source)
+        if challenge:
+            raise BlockedPageError(f"{challenge} challenge at {url}")
+        try:
+            lists = eventscalendar_widget.walk(driver, settings.get('weeks', 8),
+                                                     before_week=lambda: politeness.before_fetch(url))
+        except eventscalendar_widget.WidgetError as e:
+            raise SiteError('widget', url, detail=f'eventscalendar widget: {e}') from e
+    finally:
+        _shutdown_driver(driver, service)
+    listings = sum(len(eventscalendar_widget.parse_day_list(h)) for h in lists)
+    events = eventscalendar_widget.read_events(lists, venue_config)
+    for event in events:
+        event.update(venue=venue_config['name'], venue_url=venue_config.get('venue_url') or url,
+                     city=venue_config.get('city', ''), state=venue_config.get('state', ''), venue_key=venue_key)
+    problem = jsonld_problem(venue_key, venue_config, events)
+    if problem:  # no other read to fall back on: skip the venue rather than cancel its rows
+        raise SiteError('widget', url, detail=f'eventscalendar widget read not used: {problem}')
+    print(f"  ✓ Read {len(events)} events from {len(lists)} widget days ({listings} listings)")
+    return events
 
 
 # A JSON-LD read under this share of the venue's 30-day median read is short (scrape_check's rule).
@@ -2823,6 +2868,11 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
         if events is not None:
             return events, _legacy_cancel(venue_key, events, dry_run)
         print("  ↪ Sending the page text to the LLM instead")
+
+    # eventscalendar.co widget (Wix app), read by clicking through its weeks, no LLM
+    if venue.get('eventscalendar_widget'):
+        events = scrape_eventscalendar_venue(venue_key, venue)
+        return events, _legacy_cancel(venue_key, events, dry_run)
 
     # SeeTickets venues — scrape with Selenium but parse with custom HTML parser, no LLM
     if venue.get('seetickets'):
