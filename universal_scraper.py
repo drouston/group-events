@@ -1008,6 +1008,307 @@ VENUES = {
         "state": "TX",
         "wait_time": 5,
     },
+    # --- DFW venues (onboarding in progress, 2026-12-29) ---
+    "granada_theater": {
+        "name": "Granada Theater",
+        # Prekindle widget, as Hole in the Wall; its JSON-LD has no times.
+        "url": "https://www.prekindle.com/organizer-grid-widget-main/id/22562449555234986/",
+        "venue_url": "https://www.granadatheater.com/calendar",
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "dans_silverleaf": {
+        "name": "Dan's Silverleaf",
+        "url": "https://www.prekindle.com/organizer-grid-widget-main/id/22815447475816867/",
+        "venue_url": "https://danssilverleaf.com/",
+        "city": "Denton",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "trees_dallas": {
+        "name": "Trees",
+        "url": "https://treesdallas.com/shows/",
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 5,
+        "paginated": True,  # 10 shows a page, 3 pages (2026-12-29)
+        "next_page_selector": ".nav-previous a",
+    },
+    "deep_ellum_art_co": {
+        "name": "Deep Ellum Art Co.",
+        "url": "https://www.deepellumart.co/shows",
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 5,
+        # A hidden list of 2025 shows feeds the page's calendar; read as text, it made Haiku
+        # date the visible upcoming list (no years) a year early (2026-12-29).
+        "trim_hidden_text": True,
+    },
+    "sons_of_hermann": {
+        "name": "Sons of Hermann Hall",
+        "url": "https://www.sonsofhermannhall.com/",
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 10,  # a 6s load hung past the driver timeout (2026-12-29)
+    },
+    "free_man": {
+        "name": "The Free Man",
+        "url": "https://freemandallas.com/-live-music",
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "club_dada": {
+        "name": "Club Dada",
+        # SeeTickets list view; parse_seetickets_html reads only the calendar view.
+        "url": "https://dadadallas.com/calendar/",
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "tulips_ftw": {
+        "name": "Tulips FTW",
+        "url": "https://tulipsftw.com/calendar/",
+        "city": "Fort Worth",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "toyota_music_factory": {
+        "name": "Toyota Music Factory",
+        "url": "https://www.toyotamusicfactory.com/events",
+        "city": "Irving",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "billy_bobs": {
+        "name": "Billy Bob's Texas",
+        "url": "https://www.billybobstexas.com/events",
+        "city": "Fort Worth",
+        "state": "TX",
+        "wait_time": 5,
+        "load_more_id": "loadMoreEvents",
+    },
+    "bomb_factory": {
+        "name": "The Bomb Factory",
+        "url": "https://www.thebombfactory.com/events",
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "legacy_hall": {
+        "name": "Legacy Hall",
+        "url": "https://legacyfoodhall.com/events/?category=live-music",
+        "city": "Plano",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "texas_live": {
+        "name": "Texas Live!",
+        "url": "https://www.texas-live.com/Events-and-Entertainment/Events",
+        "city": "Arlington",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "lee_harveys": {
+        "inactive": "held: Wix month grid misdated 9 of 9 shows (2026-12-29)",
+        "name": "Lee Harvey's",
+        # Wix month grid with bare day numbers: the 2026-12-29 dry run misdated 9 of 9 shows.
+        # Hold until date_marks reads Wix's embedded event data (startDate per event).
+        "url": "https://www.leeharveysdallas.com/",
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 6,
+    },
+    "addison_improv": {
+        "name": "Improv Addison",
+        "url": "https://improvtx.com/calendar/addison/-/",
+        "venue_url": "https://improvtx.com/addison/calendar/",
+        "city": "Addison",
+        "state": "TX",
+        "wait_time": 5,
+        "scroll_count": 1,
+        "paginated": True,
+        "next_page_selector": "#moreshowsbtn",
+        "strip_end_url": r'\d+/$',  # same non-unique trailing ID as improv_tx
+    },
+    "arlington_improv": {
+        "name": "Improv Arlington",
+        "url": "https://improvtx.com/calendar/arlington/-/",
+        "venue_url": "https://improvtx.com/arlington/calendar/",
+        "city": "Arlington",
+        "state": "TX",
+        "wait_time": 5,
+        "scroll_count": 1,
+        "paginated": True,
+        "next_page_selector": "#moreshowsbtn",
+        "strip_end_url": r'\d+/$',
+    },
+    "dallas_comedy_club": {
+        "name": "Dallas Comedy Club",
+        # Punchup listing on Vercel; trying Railway first (2026-12-29).
+        "url": "https://dallascomedyclub.punchup.live/",
+        "venue_url": "https://dallas-comedyclub.com/",
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 6,
+    },
+    "longhorn_ballroom": {
+        "name": "Longhorn Ballroom",
+        # Showpoke embed on Vercel; trying Railway first (2026-12-29).
+        "url": "https://www.showpoke.com/c/longhorn-ballroom-and-amphitheatre/embed",
+        "venue_url": "https://www.longhornballroom.com/tickets",
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 6,
+    },
+    "casa_manana": {
+        "name": "Casa Mañana",
+        "url": "https://casamanana.org/events_category/tickets/",
+        "city": "Fort Worth",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "bass_hall": {
+        "name": "Bass Performance Hall",
+        "url": "https://www.basshall.com/tickets-events/calendar/",
+        "city": "Fort Worth",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "house_of_blues_dallas": {
+        "schedule_group": "local",  # Vercel, as House of Blues Houston
+        "name": "House of Blues Dallas",
+        "url": "https://dallas.houseofblues.com/shows",
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 5,
+        "scroll_count": 12,
+        "pagination_sentinel": ".chakra-spinner",  # same infinite-scroll trigger as Houston
+        "link_trust": {"event_url": "drop"},  # no per-show pages, as Houston
+    },
+    # Path 2: existing readers (2026-12-29)
+    "hyenas_comedy": {
+        "jsonld_events": True,
+        "name": "Hyena's Comedy Night Club",
+        # Shared calendar for Fort Worth, Dallas and Albuquerque (100 shows, ~6 weeks).
+        "url": "https://calendar.hyenascomedynightclub.com/",
+        "jsonld_locality": "Fort Worth",
+        "jsonld_rooms": {"Red Room": "Red Room"},
+        "jsonld_ignore_end": True,
+        "venue_url": "https://www.hyenascomedynightclub.com/",
+        "city": "Fort Worth",
+        "state": "TX",
+        "wait_time": 5,
+        "event_type": "comedy",
+    },
+    "tannahills": {
+        "jsonld_events": True,
+        "jsonld_url_field": "ticket_url",
+        "name": "Tannahill's Tavern & Music Hall",
+        "url": "https://www.tannahills.com/events-calendar",
+        "city": "Fort Worth",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "white_elephant": {
+        "jsonld_events": True,  # page text is ~550 characters; the markup has the week's shows
+        "name": "White Elephant Saloon",
+        "event_type": "music",  # names-only typing read its singers as comedians
+        "url": "https://www.whiteelephantsaloon.com/live-music",
+        "city": "Fort Worth",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "stomping_ground": {
+        "name": "Stomping Ground Comedy Theater",
+        "ical_url": "https://stompinggroundcomedy.org/calendar/?ical=1",
+        "ics_single_venue": True,
+        "url": "https://stompinggroundcomedy.org/calendar/",
+        "city": "Dallas",
+        "state": "TX",
+        "event_type": "comedy",
+        "politeness": {"crawl_delay": 3},  # robots.txt Crawl-delay: 3
+    },
+    "ariat_arena": {
+        "name": "Ariat Arena",
+        "ical_url": "https://ariatarena.com/events/?ical=1",
+        "ics_single_venue": True,
+        "url": "https://ariatarena.com/events/",
+        "city": "Fort Worth",
+        "state": "TX",
+    },
+    "panther_island": {
+        "name": "Panther Island Pavilion",
+        "ical_url": "https://pantherislandpavilion.com/events/?ical=1",
+        "ics_single_venue": True,
+        "url": "https://pantherislandpavilion.com/events/",
+        "city": "Fort Worth",
+        "state": "TX",
+    },
+    "rhinestone_saloon": {
+        "name": "Rhinestone Saloon",
+        # Calendar page embeds this Google Calendar; TuneHatch holds only some shows.
+        "ical_url": "https://calendar.google.com/calendar/ical/rhinestonecalendar%40gmail.com/public/basic.ics",
+        "ics_single_venue": True,
+        "days_out": 60,
+        "url": "https://rhinestonesaloon.com/pages/calendar",
+        "city": "Fort Worth",
+        "state": "TX",
+    },
+    "attpac": {
+        "inactive": "held out of DFW onboarding (2026-12-29): rooms only on production pages",
+        "name": "AT&T Performing Arts Center",
+        "url": "https://attpac.org/events/events-calendar",
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 6,
+        # 20 performances a click; 4 clicks reach ~100 (about two months).
+        "load_more_id": {"selector": "button.js-load-more", "wait": 6, "max": 4},
+    },
+    "eisemann_center": {
+        "name": "Eisemann Center",
+        "url": "https://www.eisemanncenter.com/events-tickets/eisemann-center-presents/",
+        "city": "Richardson",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "dallas_symphony": {
+        "name": "Meyerson Symphony Center",
+        "aliases": ["Morton H. Meyerson Symphony Center", "Dallas Symphony Orchestra"],
+        "url": "https://www.dallassymphony.org/concerts-and-events/calendar/",
+        "month_url": "https://www.dallassymphony.org/concerts-and-events/calendar/?month={month_name}+{year}",
+        "months": 4,  # the page shows one month
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 6,
+        "politeness": {"crawl_delay": 10},  # robots.txt Crawl-delay: 10
+    },
+    "broadway_dallas": {
+        "name": "Music Hall at Fair Park",
+        "aliases": ["Broadway Dallas"],
+        "url": "https://broadwaydallas.org/shows-events/",
+        "month_url": "https://broadwaydallas.org/shows-events/?month={month:02d}&calendaryear={year}#shows",
+        "months": 4,  # the page shows one month
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "dallas_opera": {
+        "name": "Winspear Opera House",
+        "aliases": ["The Dallas Opera"],
+        "url": "https://dallasopera.org/2627-season/",
+        "city": "Dallas",
+        "state": "TX",
+        "wait_time": 5,
+    },
+    "irving_arts_center": {
+        "name": "Irving Arts Center",
+        "url": "https://www.irvingartscenter.com/",
+        "city": "Irving",
+        "state": "TX",
+        "wait_time": 5,
+    },
 }
 politeness.configure(VENUES)
 
@@ -1448,15 +1749,23 @@ def scrape_page(url, wait_time=3, debug=False, scroll_count=1, load_more_id=None
             from selenium.webdriver.common.by import By
             from selenium.webdriver.support.ui import WebDriverWait
             from selenium.webdriver.support import expected_conditions as EC
-            while True:
+            # An element ID, a CSS selector, or
+            # {"selector", "wait": seconds after each click, "max": clicks}.
+            more = load_more_id if isinstance(load_more_id, dict) else {'selector': load_more_id}
+            target = more['selector']
+            by = By.ID if re.fullmatch(r'[\w-]+', target) else By.CSS_SELECTOR
+            clicks = 0
+            while clicks < more.get('max', 10**6):
                 try:
                     btn = WebDriverWait(driver, 3).until(
-                        EC.element_to_be_clickable((By.ID, load_more_id))
+                        EC.element_to_be_clickable((by, target))
                     )
                     driver.execute_script("arguments[0].click();", btn)
-                    time.sleep(2)
+                    clicks += 1
+                    time.sleep(more.get('wait', 2))
                 except:
                     break
+            print(f"  Load more: {clicks} clicks")
 
         def read_page(page_url):
             if trim_hidden_text:
@@ -2132,6 +2441,8 @@ def scrape_google_ics(venue_config, mode='daily'):
             if name.startswith(prefix):
                 name = name[len(prefix):]
                 break
+        # Ariat Arena titles carry their dates: "2026.12.31 Flatland Cavalry", "2027.01.15-02.06 FWSSR".
+        name = re.sub(r'^\d{4}\.\d{2}\.\d{2}(-\d{2}(\.\d{2})?)?\s+', '', name)
 
         description = str(component.get('DESCRIPTION', '')) or None
 
@@ -2162,9 +2473,11 @@ def scrape_google_ics(venue_config, mode='daily'):
             scraped_names.append(v['name'].lower())
             scraped_names.extend(a.lower() for a in v.get('aliases', []))
             scraped_names.extend(s.lower() for s in v.get('sub_venues', []))
+        # A single-venue feed's venue string is our own name, so only LOCATION can name another
+        # venue (the name check read "Ariat Arena" as "Reliant Arena", 2026-12-29).
         if any(
-            venue_lower in sn or sn in venue_lower or
-            SequenceMatcher(None, venue_lower, sn).ratio() >= 0.8 or
+            (not single_venue and (venue_lower in sn or sn in venue_lower or
+                                   SequenceMatcher(None, venue_lower, sn).ratio() >= 0.8)) or
             (location_lower and sn in location_lower)
             for sn in scraped_names
         ):
@@ -2836,7 +3149,8 @@ def month_pages(venue):
     pages = {}
     for i in range(venue.get('months', 2)):
         first = datetime(now.year + (now.month - 1 + i) // 12, (now.month - 1 + i) % 12 + 1, 1)
-        pages[venue['month_url'].format(month=first.month, year=first.year)] = first.strftime('%B %Y')
+        pages[venue['month_url'].format(month=first.month, year=first.year,
+                                        month_name=first.strftime('%B'))] = first.strftime('%B %Y')
     return pages
 
 

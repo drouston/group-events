@@ -101,12 +101,20 @@ def to_event(obj, venue, page_url):
     start_date, start_time = local_datetime(obj.get('startDate'))
     if not name or not start_date:
         return None
-    location = None
+    place = obj.get('location') if isinstance(obj.get('location'), dict) else {}
+    address = place.get('address') if isinstance(place.get('address'), dict) else {}
+    # jsonld_locality: a chain's shared calendar, keep this town's club only.
+    if venue.get('jsonld_locality') and str(address.get('addressLocality', '')).lower() != venue['jsonld_locality'].lower():
+        return None
+    location = next((room for key, room in (venue.get('jsonld_rooms') or {}).items()
+                     if key.lower() in str(place.get('name', '')).lower()), None)
     for prefix, room in (venue.get('jsonld_title_prefixes') or {}).items():
         if name.lower().startswith(prefix.lower()):
-            name, location = name[len(prefix):].strip(), room or None
+            name, location = name[len(prefix):].strip(), room or location
             break
     end_date, end_time = local_datetime(obj.get('endDate'))
+    if venue.get('jsonld_ignore_end'):  # the site's endDate is wrong (Hyena's: a day late)
+        end_date = end_time = None
     _, doors_time = local_datetime(obj.get('doorTime'))
     offers = obj.get('offers')
     offer = _first(offers) if isinstance(_first(offers), dict) else {}

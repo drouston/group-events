@@ -228,6 +228,16 @@ cboys                 # C-Boy's Heart & Soul (Timely API)
 hole_in_the_wall      # Hole in the Wall (Prekindle widget URL)
 saxon_pub             # Saxon Pub (JSON-LD from Events Calendar month pages)
 white_horse_austin    # White Horse (eventscalendar.co widget, clicked through by week)
+
+# DFW (onboarded 2026-12-29/30; Path 1 page reads, Path 2 existing readers; see VENUES.md)
+granada_theater dans_silverleaf trees_dallas deep_ellum_art_co sons_of_hermann free_man club_dada
+tulips_ftw toyota_music_factory billy_bobs bomb_factory legacy_hall texas_live addison_improv
+arlington_improv dallas_comedy_club longhorn_ballroom casa_manana bass_hall eisemann_center
+dallas_symphony broadway_dallas dallas_opera irving_arts_center
+house_of_blues_dallas  # local group (Vercel), as Houston
+hyenas_comedy tannahills white_elephant   # JSON-LD
+stomping_ground ariat_arena panther_island rhinestone_saloon   # iCal feeds
+attpac lee_harveys    # inactive: held (rooms only on production pages; Wix month grid misdated)
 ```
 See [VENUES.md](VENUES.md) for platform/config detail and capture-quality notes per venue.
 
@@ -282,7 +292,7 @@ Two patterns to keep in mind when reviewing extraction output or designing norma
 - **One misread propagates.** Output is generated event by event, so an early error becomes a pattern the model continues: Arena 2026-11-03 (one misread link date, then the next four shows in June), Arena 2026-11-06 (dates shifted a month to a year, as far as 2028), Heights (each show given the next show's date, because the date block sits after the show). Removing the first misread fixes everything after it; a shorter prompt (2026-11-03 trim) reduced the cascade from five wrong dates to one.
 
 ### In Progress
-- [ ] **Manual Cloudflare pass** (added 2026-12-28): for venues Cloudflare challenges from Railway and the Mac (Hotel Lucine, Hotel Vegas), clear the check by hand in Chrome, then scrape with that cleared session. Not designed yet.
+- [ ] **Manual Cloudflare pass** (added 2026-12-28): for venues Cloudflare challenges from Railway and the Mac (Hotel Lucine, Hotel Vegas, Levitt Pavilion Arlington), clear the check by hand in Chrome, then scrape with that cleared session. Not designed yet.
 - [ ] **Revisit the Cultural Events Calendar on 2026-12-28** (suspended 2026-12-21, `politeness.py list`). Railway's weekly got a blank page on 12-21 after the scraper ignored robots.txt's `Crawl-Delay: 120` (16 pages ~20s apart, plus ~30 test loads on 12-19). Plan: one test page from Railway; if it loads, set `politeness` (`crawl_delay` 120, `daily_page_budget` ~16), `schedule_group: polite`, create the overnight polite cron (`--group polite --mode auto`, 1-2am Central), then `politeness.py resume houcalendar`. Its robots.txt: `search=yes, ai-train=no, use=reference` (keep calendar descriptions short, link back). If still blocked, ask the operator to allowlist us; the Theater District feed (`api.withapps.io`, 360 performances) covers the big theaters meanwhile.
 - [ ] **PRIORITY: year chronology in extraction** (added 2026-11-10). Venues that list next-year shows without a year get them dated to the current year on some runs, so the save step drops them as past. Bad Astronaut's three 2027 shows (Prekindle, no year shown) came back on alternate runs (Nov 3, 7, 9 yes; Nov 5, 6, 8, 10 no). Under unified matching this makes approved future shows look missing: two misses in a row would cancel them (the legacy check ran before the past-date filter and matched by link, so it never saw this). Fix the year inference itself; until then, check future shows that venues list without a year and clear false tentative cancellation flags by hand.
   - **Findings 2026-11-11/12:** the live prompt (`extract_events_with_llm_raw`) has no year rule, only today's date; gpt-4o-mini dated Bad Astronaut's 2027 shows to 2026 in 5/5 runs (the "use 2026" prompt in `extract_events_with_llm` is dead code). Adding a year rule to the prompt fixed only 1/5.
@@ -380,6 +390,7 @@ Idea from the 2026-07-30 Heights Theater date-drift cleanup: some ticket platfor
 - `eventStatus` is passed through: canceled cancels the matched row at once and is never inserted; postponed sets `event_status='postponed'`; a later scheduled listing restores it. LLM listings carry no status and never change it (`_apply_update`, `_apply_listed_cancel`).
 - Venues (2026-12-24): Cap City, 713 Music Hall, Bayou Music Center, Stubb's, Scoot Inn (Live Nation sites; `jsonld_url_field: ticket_url`), Main Street Crossing (artist-page links, evidence only), The End. Survey of the rest: Prekindle pages (Heights, Old Quarter, Bad Astronaut, Hole in the Wall) have JSON-LD but dates only, no times, so they stay on the page read; House of Blues, Punch Line, Riot and Numbers markup is partial.
 - `jsonld_month_pages` (2026-12-28): read the JSON-LD of each `month_url` page (`months`) instead of the single `url`, for month-view calendars whose markup covers only the month shown; events repeated on neighboring months' grids are de-duplicated. Saxon Pub (The Events Calendar month view): the markup matched the grid exactly. Cap City keeps the single page (its markup holds every show).
+- `jsonld_locality` keeps only events whose Place is in that town (Hyena's shared Fort Worth/Dallas/Albuquerque calendar); `jsonld_rooms` maps a Place-name substring to `location`; `jsonld_ignore_end` drops a site's wrong `endDate` (Hyena's ends each show a day late, 2026-12-29).
 - Cap City first (255 shows through Nov 2027, per-show `/shows/` links, `ticket_url: key`). Its old rows were deleted and re-onboarded 2026-12-24 (backup `debug_exports/backups/cap_city_events_20261224.json`): the Dec 2 read had dated December shows a month late.
 
 ### eventscalendar.co widget (2026-12-28)

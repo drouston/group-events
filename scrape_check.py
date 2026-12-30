@@ -142,6 +142,9 @@ def check_venues(c, since_date, write):
         if first <= cutoff:
             out['unchanged_pages'].append(dict(venue=venue, since=first, chars=chars))
 
+    # End this read before venue_health_data opens its own connection: an ALTER TABLE queued
+    # between the two waited on this one forever (2026-12-30, site blocked ~25 min).
+    c.connection.commit()
     data = rd.venue_health_data()
     today = datetime.now(rd.CENTRAL).date().isoformat()
     configured = {v['name'] for v in VENUES.values() if not v.get('inactive')}

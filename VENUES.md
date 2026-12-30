@@ -156,6 +156,180 @@ More than one distinct value for the same venue name is a signal that the config
 | The Flat | Houston | Squarespace events page has no listings; mostly DJ nights. |
 | The Good Friend Theater (ComedySportz) | Houston | Not tried yet: Squarespace site with a shows page (`comedysportzhouston.com`). |
 | Ovations Night Club | Houston (Rice Village) | Not tried yet: small site with a Schedule page. |
+| Three Links | Dallas (Deep Ellum) | Own Squarespace site lists no shows; links to TicketWeb (robots.txt disallows `/events/org/`) and a Prekindle organizer page that rendered no events headless (2026-12-28). Retry the Prekindle page in a dry run. |
+| Kessler Theater | Dallas (Oak Cliff) | thekessler.org fails (ERR_HTTP2_PROTOCOL_ERROR, 2026-12-28); kesslerpresents.com (Wix) has no calendar. |
+| Haltom Theater | Haltom City | haltomtheater.com is a spam site; thehaltomtheater.com (Wix) has only a contact page. |
+| Lava Cantina | The Colony | Sells only through Eventbrite organizer pages (aggregator rule). |
+| Backdoor Comedy | Dallas | Shows sell through an Eventbrite organizer page (aggregator rule). |
+| Magnolia Motor Lounge | Fort Worth | Wix `/calendar` is an HTML embed that rendered empty headless. |
+| Poor David's Pub, Arlington Music Hall, Scat Jazz Lounge | Dallas / Arlington / Fort Worth | Domains don't resolve or are parked (2026-12-28). |
+| Andy's Bar, The Post at River East, Rubber Gloves | Denton / Fort Worth / Denton | Closed (Andy's Feb 2025, Post reported closing); rubbergloves domain is spam. |
+| Ariat Arena (formerly Dickies Arena) | Fort Worth | "Confirm you are human" bot check in headless Chrome (2026-12-28); curl gets The Events Calendar markup, so a feed (`?ical=1`) may be worth asking about. |
+| Revelers Hall | Dallas | `/shows` is a SociableKit widget of the venue's Facebook events plus an empty Wix HTML embed (2026-12-28). |
+| The Cicada | Fort Worth | Homepage "Shows" section has no dated listings (2026-12-28). |
+| Love & War in Texas | Plano / Grapevine | Wix site rendered no listings (2026-12-28). |
+| Truck Yard | Dallas / Fort Worth / The Colony / Richardson | Location pages have no dated music listings (2026-12-28). |
+| Gilley's Dallas, McKinney Performing Arts Center | Dallas / McKinney | No events of their own listed: Gilley's is a rental complex; MPAC is under renovation and links to city calendars (2026-12-28). |
+| Live Oak Music Hall, Shipping & Receiving, Main at South Side, Prophet Bar, Rail Club, Cowboys Red River | Fort Worth / Dallas | Domains don't resolve, are expired, or fail TLS (2026-12-28). |
+
+## Candidate venues (DFW, 2026-12-28)
+
+First pass for a DFW site, following ONBOARDING.md §1-2: each venue's own listing page (or the ticketing backend it embeds), rendered in headless Chrome, plus `politeness.py robots` on the listing URL. "Dates seen" is distinct date mentions in the rendered text, a rough size check, not an event count. No dry runs yet. robots.txt allows the generic agent on every URL below; only the Dallas Symphony sets a crawl delay (10s). Content signals: Sons of Hermann Hall `search=yes, ai-input=yes`; none elsewhere.
+
+**Site:** dfweventlist.com (`cities.py`, commit abb7062). Every town below is in its list.
+
+| # | Venue | City | Listing URL | Platform | Dates seen | Notes |
+|---|---|---|---|---|---|---|
+| 1 | Granada Theater | Dallas | `https://www.prekindle.com/organizer-grid-widget-main/id/22562449555234986/` | Prekindle organizer widget (in a Squarespace page, `/calendar`) | 45 | Same setup as `hole_in_the_wall`: widget as `url`, `/calendar` as `venue_url` |
+| 2 | Trees | Dallas (Deep Ellum) | `https://treesdallas.com/shows/` | WordPress, Prekindle ticket links, per-show `/shows/<slug>/` pages | 23 | Check for pagination |
+| 3 | Club Dada | Dallas (Deep Ellum) | `https://dadadallas.com/calendar/` | WordPress SeeTickets plugin | 9 | Candidate for `"seetickets": True` (Warehouse Live's parser) |
+| 4 | Deep Ellum Art Co | Dallas (Deep Ellum) | `https://www.deepellumart.co/shows` | Squarespace, mixed ticketing (Prekindle, Etix, TicketLeap) | 116 | Page likely includes past shows (dates back to July); no robots.txt |
+| 5 | Sons of Hermann Hall | Dallas (Deep Ellum) | `https://www.sonsofhermannhall.com/` | Wix | 9 | Homepage lists shows; `/calendar` rendered empty. Old domain sonsofhermann.com is parked. Weekly swing dance and Thursday jam |
+| 6 | Longhorn Ballroom | Dallas | `https://www.showpoke.com/c/longhorn-ballroom-and-amphitheatre/embed` | Squarespace `/tickets` embedding a Showpoke list; AXS ticketing | 9 | New platform (Showpoke). Kessler Presents venue |
+| 7 | The Free Man | Dallas (Deep Ellum) | `https://freemandallas.com/-live-music` | Custom (restaurant site) | 14 | Nightly jazz/Cajun bands, several sets a night |
+| 8 | Toyota Music Factory | Irving | `https://www.toyotamusicfactory.com/events` | Squarespace, Live Nation/Ticketmaster | 10 | Live Nation venue (preference to avoid LN data; this is the venue's own page) |
+| 9 | Tulips FTW | Fort Worth | `https://tulipsftw.com/calendar/` | WordPress SeeTickets plugin | 23 | Candidate for `"seetickets": True` |
+| 10 | Billy Bob's Texas | Fort Worth (Stockyards) | `https://www.billybobstexas.com/events` | Custom; "Load More Events" button | 8 shown | Needs `load_more_id` or similar |
+| 11 | Tannahill's Tavern & Music Hall | Fort Worth (Stockyards) | `https://www.tannahills.com/events-calendar` | Custom, Ticketmaster links | 26 | Live Nation-booked |
+| 12 | Panther Island Pavilion | Fort Worth | `https://pantherislandpavilion.com/events/` | The Events Calendar (iCal `?ical=1`, `/wp-json/tribe/events/v1/`) | 1 | Seasonal outdoor stage; low volume in winter |
+| 13 | Hyena's Comedy Nightclub | Fort Worth | `https://calendar.hyenascomedynightclub.com/` | Tixr, 100 schema.org Events in the page | 100 (JSON-LD) | Candidate for `jsonld_events`; 100 looks like a page cap (ends 2027-02-12). Includes 5 "Red Room" shows (room → `location`) |
+| 14 | Casa Mañana | Fort Worth | `https://casamanana.org/events_category/tickets/` | WordPress | 15 | Musicals and children's theater; multi-week runs |
+| 15 | Bass Performance Hall | Fort Worth | `https://www.basshall.com/tickets-events/calendar/` | Custom | 26 | Broadway runs, symphony, opera (Performing Arts Fort Worth) |
+| 16 | Dan's Silverleaf | Denton | `https://www.prekindle.com/organizer-grid-widget-main/id/22815447475816867/` | Prekindle organizer widget (in Squarespace `/home`) | 21 | Same setup as Granada |
+| 17 | Dallas Comedy Club | Dallas (Deep Ellum) | `https://dallascomedyclub.punchup.live/` | Punchup (ticketing backend); site at dallas-comedyclub.com | 7 | New platform (Punchup). Two rooms; nightly shows |
+| 18 | Addison Improv | Addison | `https://improvtx.com/addison/calendar/` | improvtx.com, TicketWeb | 27 | Same site as `improv_tx` (Houston); that venue reads the all-TX page and keeps Houston, so Addison could come from the same read |
+| 19 | Arlington Improv | Arlington | `https://improvtx.com/arlington/calendar/` | improvtx.com, TicketWeb | 12 | As above |
+| 20 | AT&T Performing Arts Center | Dallas (Arts District) | `https://attpac.org/events/events-calendar` | Custom | 11 | Winspear, Wyly, Moody Performance Hall; Dallas Theater Center and Broadway shows. Room → `location` |
+| 21 | Eisemann Center | Richardson | `https://www.eisemanncenter.com/events-tickets/eisemann-center-presents/` | Custom; `/calendar/` is a JS month grid that rendered empty | 17 | Presents page covers its own series; rentals may be missing |
+| 22 | Dallas Symphony Orchestra (Meyerson) | Dallas (Arts District) | `https://www.dallassymphony.org/concerts-and-events/calendar/` | Custom, 19 schema.org Events | 13 | robots.txt `Crawl-delay: 10` → `politeness: {crawl_delay: 10}`. Candidate for `jsonld_events` |
+| 23 | Broadway Dallas (Music Hall at Fair Park) | Dallas | `https://broadwaydallas.org/shows-events/` | WordPress, Ticketmaster | 5 | Multi-week touring runs, plus concerts |
+| 24 | Four Day Weekend | Fort Worth + Dallas | `https://www.fourdayweekend.com/` | Squarespace | 0 | Weak: no dated listings found; tickets via a city picker. Fixed weekly improv show. Needs a closer look |
+| 25 | Hank's Texas Grill | McKinney | `https://hankstexasgrill.com/` | Custom | 4 | Weak: country dance hall, few listings on the homepage |
+
+**Replacements for the blocked first-pass venues (2026-12-29),** same checks:
+
+| # | Venue | City | Listing URL | Platform | Dates seen | Notes |
+|---|---|---|---|---|---|---|
+| 26 | House of Blues Dallas | Dallas | `https://www.houseofblues.com/dallas` | Live Nation (same site as `house_of_blues`) | 9+ featured | Vercel blocks Railway (as Houston's): `schedule_group: local`. Rooms Music Hall / Cambridge Room → `location` |
+| 27 | The Bomb Factory | Dallas (Deep Ellum) | `https://www.thebombfactory.com/events` | Custom, AXS | 28 | thefactoryindeepellum.com redirects here |
+| 28 | Lee Harvey's | Dallas (Cedars) | `https://www.leeharveysdallas.com/` | Wix Events month calendar ("Band Calendar") | ~9 a month | Month grid with times; check whether next month loads. Content signals `search=yes, ai-input=yes` |
+| 29 | Rhinestone Saloon | Fort Worth | `https://rhinestonesaloon.com/pages/calendar` | Shopify page embedding a Google Calendar (`rhinestonecalendar@gmail.com`, 494 events, all-day dates) | 494 (feed) | **robots.txt question:** calendar.google.com disallows the generic agent on `/calendar/ical/`, which also applies to the feeds Wolfsmiths, Green Oaks and Super Happy Fun Land already use. Ticket links go to TuneHatch, the second venue on it after Cheer Up Charlie's, so the parked TuneHatch API reader is an alternative |
+| 30 | Legacy Hall | Plano | `https://legacyfoodhall.com/events/?category=live-music` | WordPress, Prekindle tickets | 26 | Food hall stage (Box Garden); the category filter leaves out watch parties and holiday promos |
+| 31 | Texas Live! | Arlington | `https://www.texas-live.com/` | Custom, AXS | 19 | Entertainment district: concerts plus game watch parties (types sort them) |
+| 32 | White Elephant Saloon | Fort Worth (Stockyards) | `https://www.whiteelephantsaloon.com/live-music` | Custom | 3 | Nightly bands, but the page shows only the next few nights: a daily read catches each show only a few days ahead |
+| 33 | Stomping Ground Comedy Theater | Dallas | `https://stompinggroundcomedy.org/calendar/` | The Events Calendar (iCal `?ical=1`), Humanitix tickets | 22 | robots.txt `Crawl-delay: 3` → `politeness: {crawl_delay: 3}`. Replaces Backdoor Comedy |
+| 34 | Irving Arts Center | Irving | `https://www.irvingartscenter.com/tickets-events/` | Custom, 9 schema.org Events on the homepage | 7 | No robots.txt. Candidate for `jsonld_events` |
+| 35 | The Dallas Opera | Dallas (Arts District) | `https://dallasopera.org/2627-season/` | WordPress | 12 | Few productions, several performances each (Winspear) |
+| 36 | Dallas Black Dance Theatre | Dallas | `https://www.dbdt.com/season-calendar` | Squarespace | 11 | Low volume |
+
+Alternates if any of these fail a dry run: Cowtown Coliseum (Fort Worth rodeo, AXS, 10 schema.org Events, `sports`), Texas Ballet Theater, WaterTower Theatre (Addison, Spektrix), Theatre Three (OnTheStage), Stage West, Fort Worth Symphony (season page only), Pete's Dueling Piano Bar (no dated listings), Lewisville Grand Theater (Akamai 403s curl but the scraper's browser loads it; shows sell on tix.com).
+
+### DFW onboarding prep by path (2026-12-29)
+
+Each listing URL went through the scraper's own `scrape_page` + `html_to_text` from the Mac (no LLM, no DB), then `jsonld_events.read_events`, `date_marks.mark` and, where present, the SeeTickets parser and Events Calendar feeds. "Text" is page characters after `html_to_text` (all well under the 100k cut). "Host" is the CDN from response headers.
+
+**Railway reachability was not tested from Railway's IP.** Precedents: Vercel-protected sites block Railway (HOB Houston, Live Nation pages, Emo's); Cloudflare depends on the site's settings (Improv TX reads fine from Railway; Warehouse Live is blocked). A block on Railway suspends the venue for that origin and is listed in the scrape check, so trying Railway first is safe; move a blocked venue to `schedule_group: local`.
+
+**Path 1: Railway daily cron, page read + LLM** (standard `url`, no new code)
+
+| Key (proposed) | City | `url` | Config beyond defaults | Text / dates seen | Host | Notes for the dry run |
+|---|---|---|---|---|---|---|
+| `granada_theater` | Dallas | Prekindle widget `…/organizer-grid-widget-main/id/22562449555234986/` | `venue_url: https://www.granadatheater.com/calendar` | 11.5k / 45 | CloudFront | Hole in the Wall setup. Prekindle JSON-LD (45, through 2027-04-17) has no times, so page read |
+| `dans_silverleaf` | Denton | Prekindle widget `…/id/22815447475816867/` | `venue_url: https://danssilverleaf.com/` | 5.5k / 20 | CloudFront | As Granada (21 in JSON-LD, untimed) |
+| `trees_dallas` | Dallas | `https://treesdallas.com/shows/` | — | 12.4k / 22 | Cloudflare | Per-show `/shows/<slug>/` links |
+| `deep_ellum_art_co` | Dallas | `https://www.deepellumart.co/shows` | — | 25.7k / 90 | Cloudflare | Largest page; may include past shows (dropped on save). Mixed ticket platforms |
+| `sons_of_hermann` | Dallas | `https://www.sonsofhermannhall.com/` | `wait_time: 10` | 4.0k / 9 | Cloudflare + Fastly (Wix) | First load at 6s hung past the 120s driver timeout; 10s loaded. Weekly swing dance / jam rows |
+| `free_man` | Dallas | `https://freemandallas.com/-live-music` | — | 6.3k / 14 | none | Several sets a night |
+| `club_dada` | Dallas | `https://dadadallas.com/calendar/` | — | 6.6k / 9 | Apache | SeeTickets **list view**; `parse_seetickets_html` only reads the calendar view (`seetickets-calendar-event-container`), so page read. Text has doors/show times, price, genre |
+| `tulips_ftw` | Fort Worth | `https://tulipsftw.com/calendar/` | — | 16.7k / 23 | Apache | As Club Dada |
+| `toyota_music_factory` | Irving | `https://www.toyotamusicfactory.com/events` | — | 9.2k / ~10 (MM/DD/YYYY) | Squarespace | Live Nation venue; rooms Pavilion / Punch Line / On the Plaza → `location`. Punch Line comedy is listed here |
+| `billy_bobs` | Fort Worth | `https://www.billybobstexas.com/events` | `load_more_id: loadMoreEvents` | 9.7k / 17 (9 per click) | Fastly | Check how many clicks `scrape_page` makes before the list ends |
+| `bomb_factory` | Dallas | `https://www.thebombfactory.com/events` | — | 21.3k / 38 | Fastly | AXS links |
+| `legacy_hall` | Plano | `https://legacyfoodhall.com/events/?category=live-music` | — | 37.5k / 30 | nginx | Long descriptions |
+| `texas_live` | Arlington | `https://www.texas-live.com/Events-and-Entertainment/Events` | — | 3.7k / full dates | Netlify | Rooms (Live! Arena, Arlington Backyard, Troy's) → `location`; watch parties should type as `sports`/`other` |
+| `lee_harveys` | Dallas | `https://www.leeharveysdallas.com/` | — | 1.9k | Cloudflare + Fastly (Wix Events) | **Month grid with bare day numbers** (Shady Acres risk); `date_marks` finds nothing on Wix. Check every date in the dry run. **Trial (2026-12-29):** watch its reads after onboarding to decide whether onboarding should mark dates on calendar (month-grid) views automatically |
+| `addison_improv` | Addison | `https://improvtx.com/calendar/addison/-/` | copy `improv_tx`: `paginated`, `next_page_selector: #moreshowsbtn`, `strip_end_url`, `venue_url: …/addison/calendar/` | 6.3k | Cloudflare | Same site and format as `improv_tx`, which runs on Railway |
+| `arlington_improv` | Arlington | `https://improvtx.com/calendar/arlington/-/` | as Addison | 4.2k | Cloudflare | |
+| `dallas_comedy_club` | Dallas | `https://dallascomedyclub.punchup.live/` | `venue_url: https://dallas-comedyclub.com/` | 31.8k | **Vercel** | Punchup; dates read "30Dec7:30pm". Vercel host: likely needs `local` |
+| `longhorn_ballroom` | Dallas | `https://www.showpoke.com/c/longhorn-ballroom-and-amphitheatre/embed` | `venue_url: https://www.longhornballroom.com/tickets` | 3.7k / 9 | **Vercel** | Showpoke; likely needs `local` |
+| `casa_manana` | Fort Worth | `https://casamanana.org/events_category/tickets/` | — | 5.0k / 15 | Cloudflare | Runs of several weeks: check how ranges come back (`long_range` over 7 nights) |
+| `bass_hall` | Fort Worth | `https://www.basshall.com/tickets-events/calendar/` | — | 9.7k / 26 | Cloudflare | Broadway runs, as Casa Mañana |
+| `attpac` | Dallas | `https://attpac.org/events/events-calendar` | — | 10.6k / 12 | CloudFront | Rooms (Winspear, Wyly, Moody) → `location` |
+| `eisemann_center` | Richardson | `https://www.eisemanncenter.com/events-tickets/eisemann-center-presents/` | — | 3.5k / 17 | nginx | Own series only |
+| `dallas_symphony` | Dallas | `https://www.dallassymphony.org/concerts-and-events/calendar/` | `politeness: {crawl_delay: 10}` | 8.8k / 13 | Cloudflare | JSON-LD holds 1 event, so page read |
+| `broadway_dallas` | Dallas | `https://broadwaydallas.org/shows-events/` | — | 5.4k / 4 | Apache | Multi-week runs |
+| `dallas_opera` | Dallas | `https://dallasopera.org/2627-season/` | — | 4.2k / 12 | nginx | Season page: productions with performance dates |
+| `irving_arts_center` | Irving | `https://www.irvingartscenter.com/` | — | 13.3k / 6 | Apache | JSON-LD has 9 events without times, so page read |
+| `hanks_texas_grill` | McKinney | `https://hankstexasgrill.com/` | — | 7.6k / 4 | Cloudflare | Weak, few listings |
+
+Dropped: **Four Day Weekend** (no dated listings in the rendered page; tickets via a city picker).
+
+**Path 1 dry runs (2026-12-29, Mac, Haiku, `--mode onboard --dry-run`).** Counts are events returned; "past" are dropped on save.
+
+| Key | Events | Range | Result / config changes |
+|---|---|---|---|
+| `granada_theater` | 45 | 12-30 to 2027-04-17 | Clean, all timed |
+| `dans_silverleaf` | 21 | 12-31 to 2027-04-08 | Clean; one Marathon/Terlingua show is off-site (reject in review) |
+| `trees_dallas` | 38 (27 distinct) | to 2027-05-16 | Paginated: added `paginated`, `next_page_selector: .nav-previous a` (3 pages). "Just Announced" repeats on each page (in-scrape copies) |
+| `deep_ellum_art_co` | 26 | 12-31 to 2027-05-22 | First run dated all 126 rows 2025-26: a hidden 2025 CMS list feeds the calendar and set the year for the visible list (no years). Added `trim_hidden_text: True`; rerun clean, all timed |
+| `sons_of_hermann` | 11 | 12-30 to 2027-05-03 | 8 untimed |
+| `free_man` | 30 | 12-29 to 2027-02-14 | Late sets end after midnight with an `end_time`, so they stay one row. No per-show links |
+| `club_dada` | 9 | 2027-01-02 to 04-23 | Clean, all timed |
+| `tulips_ftw` | 24 | 12-29 to 2027-05-08 | Clean, all timed |
+| `toyota_music_factory` | 12 | 12-29 to 2027-01-08 | Rooms come back uppercase (PUNCH LINE, ON THE PLAZA); 9 untimed |
+| `billy_bobs` | 58 | to 2027-08-25 | Load-more works (11 past dropped on save) |
+| `bomb_factory` | 46 | to 2027-05-07 | Rooms: The Bomb Factory / The Studio at The Bomb Factory (10 past) |
+| `legacy_hall` | 29 | 12-30 to 2027-05-15 | Clean, all timed |
+| `texas_live` | 12 | 12-31 to 2027-03-29 | Rooms in `location`; watch parties typed `sports` |
+| `lee_harveys` | 9 | — | **Trial result: fail.** The grid shows Nov 30 – Jan 10; 0 of 9 dates right (Circleback Dec 4 → Dec 30, Fabulous Freak Bros Jan 9 → Feb 9). Wix embeds each event's `startDate` in the page data, so a Wix pattern in `date_marks` would fix it. Held: not to be onboarded until then |
+| `addison_improv` | 51 | to 2027-09-16 | As Houston Improv: untimed, 27 multi-night ranges |
+| `arlington_improv` | 22 | to 2027-09-09 | As Addison |
+| `dallas_comedy_club` | 24 | 12-30 to 2027-01-07 | Punchup shows ~9 days ahead; all timed |
+| `longhorn_ballroom` | 9 | to 2027-10-06 | Rooms: Longhorn Ballroom / The Guthrey Club / Backyard Amphitheater |
+| `casa_manana` | 10 | 2027-01-22 to 08-20 | Every row is a multi-week run, untimed: most will hit the 7-night `long_range` review |
+| `bass_hall` | 25 | 2027-01-08 to 09-21 | 19 short runs (2-3 nights), untimed; 14 without links |
+| `attpac` | 80 | 12-28 to 2027-03-07 | Load more is a button without an ID: `load_more_id` now takes a CSS selector or `{"selector", "wait", "max"}`; set to 4 clicks (100 performances, 80 returned; check the gap on the real onboard) |
+| `eisemann_center` | 17 | 2027-01-08 to 04-26 | Untimed |
+| `dallas_symphony` | 54 | to 2027-04-03 | Month calendar: added `month_url` (`?month={month_name}+{year}`; `month_pages` now fills `{month_name}`), `months: 4`. Some concerts are off-site (a church, a park) |
+| `broadway_dallas` | 45 | to 2027-03-30 | Month calendar: added `month_url`, `months: 4`. 17 performances are at the Winspear; ATTPAC's list doesn't carry them |
+| `dallas_opera` | 9 | to 2027-03-12 | Season page; 4 past productions, 5 runs |
+| `irving_arts_center` | 9 | 2027-01-02 to 02-05 | Rooms in `location`; untimed |
+| `hanks_texas_grill` | 0 | — | **Dropped:** the domain is now a content-farm blog. Removed from VENUES |
+
+**Onboard saves (2026-12-30, Mac, all pending review):** 24 Path 1 venues, ~600 rows: Granada 44, Dan's 36 (3 are the off-site Marathon/Terlingua trip: reject), Trees 27, Deep Ellum Art Co 26, Sons of Hermann 11, Free Man 32, Club Dada 9, Tulips 24, Toyota Music Factory 11, Billy Bob's 48, Bomb Factory 36, Legacy Hall 29, Texas Live 12, Improv Addison 100, Improv Arlington 51, Dallas Comedy Club 22, Longhorn 8, Casa Mañana 13, Bass Hall 76, Eisemann 18, Dallas Symphony 35, Broadway Dallas 23, Dallas Opera 5, Irving Arts 9. Three saves run in parallel hung in scrape_check (an open read transaction plus a queued `ALTER TABLE`), which also held up the web service for ~25 min; fixed in `scrape_check.py`.
+
+**Path 2 + HOB Dallas dry runs (2026-12-29):** HOB Dallas 62 (rooms Music Hall / The Cambridge Room / Foundation Room, no room instruction needed). Hyena's 39 after `jsonld_locality: Fort Worth` (its calendar mixes Fort Worth, Dallas and Albuquerque; Hyena's Dallas could be its own venue with `jsonld_locality: Dallas`), `jsonld_ignore_end`, Red Room via `jsonld_rooms`. Tannahill's 26 (markup has no links; matches by name/date/time). White Elephant 6 (`event_type: music`; names-only typing called its singers comedians). Stomping Ground 30. Ariat 28 (iCal skip filter fixed for single-venue feeds; title date prefixes stripped). Panther Island 1. Rhinestone 31 (untimed, no links).
+
+**Held out of onboarding (2026-12-29): ATTPAC and DBDT** (`attpac` kept in VENUES as `inactive`; DBDT not added). With ATTPAC out, `dallas_opera` stays as the Winspear opera source.
+
+**ATTPAC overlap (checked 2026-12-29).** ATTPAC's full list (`/ajax/get_performances`, 225 performances through 2027-11, rooms taken from each production page) shows:
+- **Winspear (82):** Dallas Opera's productions (Turandot, Lohengrin, Hart Institute showcase, McCasland competition, two family operas), plus many shows no company page covers: Shen Yun, Shucked, The Wiz, The Who's Tommy, Crowded House, David Foster, TITAS dance, Texas Ballet Theater's Coppélia, comedy, rentals, and 20 free backstage tours.
+- **Not on ATTPAC:** Broadway Dallas's Winspear runs (The Notebook Jan 12-24, Hadestown Mar 30 - Apr 4). The earlier note that ATTPAC lists them came from its filter menu, not its listings. `broadway_dallas` is their only source.
+- **Other rooms:** Dallas Theater Center (64, Wyly/Studio/Majestic), TITAS, Dallas Black Dance Theatre (7; also a Path 2 candidate), Bruce Wood, Avant Chamber Ballet.
+- The listing text names no room (the dry run set `location` on 4 of 80); rooms are only on production pages.
+
+**Path 2: established parsers and feeds** (existing code paths, config only)
+
+| Key (proposed) | City | Reader | Config | Read today | Host | Notes |
+|---|---|---|---|---|---|---|
+| `hyenas_comedy` | Fort Worth | JSON-LD | `jsonld_events: True`, `url: https://calendar.hyenascomedynightclub.com/`, `event_type: comedy` | 100 events, all timed, 2026-12-31 to 2027-02-12 | **Vercel** (Tixr) | 100 looks like the page's cap (~6 weeks); fine for daily runs. 5 "Red Room" shows: check `jsonld_title_prefixes`/location. Vercel host: likely `local` |
+| `tannahills` | Fort Worth | JSON-LD | `jsonld_events: True`, `jsonld_url_field: ticket_url`, `url: https://www.tannahills.com/events-calendar` | 26, 25 timed, through 2027-09-09 | Cloudflare | Ticketmaster links, as other Live Nation venues |
+| `white_elephant` | Fort Worth | JSON-LD | `jsonld_events: True`, `url: https://www.whiteelephantsaloon.com/live-music` | 8, all timed, 3 days ahead | Cloudflare | Page text is only 549 characters, so the JSON-LD is the only usable read. Short window: `jsonld_problem`'s short-read rule needs a 30-day median first |
+| `stomping_ground` | Dallas | iCal (Events Calendar) | `ical_url: https://stompinggroundcomedy.org/calendar/?ical=1`, `ics_single_venue: True`, `url: …/calendar/`, `politeness: {crawl_delay: 3}`, `event_type: comedy` | 30 in the feed (31 in JSON-LD, all timed) | Fastly (Flywheel) | Bohemeo's setup. Page text shows only 2 dates, so no page-read fallback. Feed includes "Closed for Staff Holiday" (→ `closure`) |
+| `ariat_arena` | Fort Worth | iCal (Events Calendar) | `ical_url: https://ariatarena.com/events/?ical=1`, `ics_single_venue: True`, `url: https://ariatarena.com/events/` | 28 in the feed; the page's JSON-LD has 9 | nginx | A plain headless Chrome got "Confirm you are human"; the scraper's browser and plain requests both load. Includes Stock Show runs (`2027.01.15-02.06 FWSSR`) and all-day rows; titles carry a date prefix ("2026.12.31 Flatland Cavalry") to strip |
+| `panther_island` | Fort Worth | iCal (Events Calendar) | `ical_url: https://pantherislandpavilion.com/events/?ical=1`, `ics_single_venue: True` | 1 (Dream Asia Festival, 2027-02-12) | nginx | Seasonal outdoor stage; low value until spring |
+| `dbdt` | Dallas | page read + date marks | `date_marks: True`, `url: https://www.dbdt.com/season-calendar` | 37.5k text, 33 dates marked (Squarespace) | Squarespace | Compare a dry run with and without marks |
+| `rhinestone_saloon` | Fort Worth | iCal (Google Calendar) | `ical_url: …rhinestonecalendar%40gmail.com/public/basic.ics`, `ics_single_venue: True`, `days_out: 60`, `url: https://rhinestonesaloon.com/pages/calendar` | 17 upcoming (to 2027-02-03), 2 timed | Google | **Open:** calendar.google.com's robots.txt disallows `/calendar/ical/` (also true for Wolfsmiths, Green Oaks, Super Happy Fun Land). TuneHatch holds 1 of its shows (venue `ae7e19ab-1d1b-4356-9ce7-dc073605dd6c`), so it isn't a full source. **Decided 2026-12-29: use the Google feed** |
+
+**Path 3: bot checks, local (Mac) scrape**
+
+| Venue | From the Mac (2026-12-29) | Plan |
+|---|---|---|
+| House of Blues Dallas (`house_of_blues_dallas`) | `https://dallas.houseofblues.com/shows` loads: 14.3k text, 36 JSON-LD events through 2027-03-13 (timed) | Copy `house_of_blues`: `schedule_group: local`, `pagination_sentinel: .chakra-spinner`, `scroll_count: 12`, room instruction with Dallas rooms (Music Hall, Cambridge Room, Foundation Room). Vercel blocks Railway |
+| Dallas Comedy Club, Longhorn Ballroom, Hyena's | Load from the Mac (above) | Vercel-hosted. Decided 2026-12-29: start on Railway in production; move to `local` if blocked |
+| Levitt Pavilion Arlington | Cloudflare challenge from the scraper's browser too (BlockedPageError) | Stays blocked; on the manual Cloudflare pass list (CLAUDE.md, 2026-12-29) |
+| Ariat Arena | Scraper's browser and requests load; a plain headless Chrome is challenged | Feed read (path 2); if Railway is challenged, `local` |
+| LSA Burger Co. (Denton) | Scraper's browser loads (curl gets Cloudflare) | No listings on the page; not a candidate |
 
 ## Candidate venues (from MATO, 2026-12-05)
 
