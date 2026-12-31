@@ -1954,6 +1954,7 @@ open_mic - open mic nights
 happy_hour - happy hour specials
 performing_arts - theater, opera, ballet, orchestra, symphony, dance performances
 arts - gallery openings, museum events, visual arts shows
+film - movie screenings, film festivals (a concert playing a film's score live is music)
 exhibition - an art exhibition, museum exhibit or installation open over days or weeks
 sports - games, matches, sporting events
 civic - government meetings, council sessions, committee meetings, public hearings, city business
@@ -3970,7 +3971,7 @@ def leak_report(write=False):
 # legacy: scorer off. Multi-venue city calendar feeds always use the legacy path.
 MATCH_ENGINE = os.environ.get('MATCH_ENGINE', 'unified').strip().lower()
 
-VISIBLE_TYPES = ('music', 'comedy', 'performing_arts', 'arts', 'sports')
+VISIBLE_TYPES = ('music', 'comedy', 'performing_arts', 'arts', 'sports', 'film')
 UPDATE_TEXT_FIELDS = ('name', 'start_date', 'end_date', 'doors_time', 'start_time', 'end_time', 'price',
                       'ticket_url', 'event_url', 'description', 'genre', 'location', 'openers')
 LINK_FIELD_NAMES = ('ticket_url', 'event_url')
@@ -4477,7 +4478,7 @@ def save_to_database(events, mode='daily', auto_approve=False):
             status = 'approved' if venue_auto_approve else 'pending'
             duplicate_of_id = None
             event_type = event.get('event_type', 'music')
-            visible = event_type in ('music', 'comedy', 'performing_arts', 'arts', 'sports')
+            visible = event_type in VISIBLE_TYPES
             dup_threshold = dup_threshold_map.get(event['venue'], 0.5)
             # Skip fuzzy-duplicate flagging entirely for events auto-approved for being a
             # non-visible type (e.g. ICS-fed civic meetings) — flagging exists to help a

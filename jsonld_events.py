@@ -17,7 +17,8 @@ LOCAL_TZ = ZoneInfo('America/Chicago')
 STATUSES = {'eventcancelled': 'canceled', 'eventcanceled': 'canceled', 'eventpostponed': 'postponed',
             'eventrescheduled': 'scheduled', 'eventscheduled': 'scheduled', 'eventmovedonline': 'scheduled'}
 TYPE_HINTS = {'comedyevent': 'comedy', 'musicevent': 'music', 'theaterevent': 'performing_arts',
-              'danceevent': 'performing_arts', 'sportsevent': 'sports', 'visualartsevent': 'arts'}
+              'danceevent': 'performing_arts', 'sportsevent': 'sports', 'visualartsevent': 'arts',
+              'screeningevent': 'film'}
 
 
 def _types(obj):

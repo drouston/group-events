@@ -472,38 +472,14 @@ def published_events():
 
 @app.route('/update_published', methods=['POST'])
 def update_published():
-    """Update an already published event"""
-    event_data = request.json
-    event_id = event_data.get('id')
-    conn = get_db_connection()
-    c = conn.cursor()
-    if DATABASE_URL:
-        c.execute('''UPDATE events 
-                     SET name = %s, start_date = %s, end_date = %s, doors_time = %s,
-                         start_time = %s, end_time = %s, multi_day = %s,
-                         venue = %s, location = %s, price = %s, genre = %s, notes = %s
-                     WHERE id = %s''',
-                  (event_data['name'], event_data.get('start_date'), event_data.get('end_date'),
-                   event_data.get('doors_time'), event_data.get('start_time'),
-                   event_data.get('end_time'), event_data.get('multi_day', False),
-                   event_data['venue'], event_data.get('location'),
-                   event_data.get('price'), event_data.get('genre'),
-                   event_data.get('notes'), event_id))
-    else:
-        c.execute('''UPDATE events 
-                     SET name = ?, start_date = ?, end_date = ?, doors_time = ?,
-                         start_time = ?, end_time = ?, multi_day = ?,
-                         venue = ?, location = ?, price = ?, genre = ?, notes = ?
-                     WHERE id = ?''',
-                  (event_data['name'], event_data.get('start_date'), event_data.get('end_date'),
-                   event_data.get('doors_time'), event_data.get('start_time'),
-                   event_data.get('end_time'), event_data.get('multi_day', False),
-                   event_data['venue'], event_data.get('location'),
-                   event_data.get('price'), event_data.get('genre'),
-                   event_data.get('notes'), event_id))
-    conn.commit()
-    conn.close()
-    return jsonify({'status': 'success'})
+    """Update an already published event: the same update as a pending one (blank inputs saved
+    as NULL; a '' end_date failed on the date column, 2026-12-31)."""
+    try:
+        do_update_event(request.json)
+        return jsonify({'status': 'success'})
+    except Exception as e:
+        import traceback
+        return jsonify({'status': 'error', 'message': str(e), 'trace': traceback.format_exc()}), 500
 
 @app.route('/delete_published', methods=['POST'])
 def delete_published():
@@ -694,7 +670,7 @@ def calendar():
 
     weekend_start = this_thursday.isoformat()
     weekend_end = this_sunday.isoformat()
-    weekend_types = {'music', 'comedy', 'performing_arts', 'festival', 'sports'}
+    weekend_types = {'music', 'comedy', 'performing_arts', 'festival', 'sports', 'film'}
     this_weekend = [
         e for e in events
         if e['event_type'] in weekend_types and weekend_start <= e['start_date'] <= weekend_end

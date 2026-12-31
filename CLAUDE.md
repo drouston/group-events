@@ -52,7 +52,7 @@ created_at, approved_at, event_type, visible
 
 **status values:** `pending`, `approved`, `rejected`, `canceled`, `possible_duplicate` (legacy; kept in sync by a trigger)
 **review_status:** `pending`, `approved`, `rejected` · **event_status:** `scheduled`, `tentative`, `postponed`, `canceled` (see `status_model.py`). A possible duplicate is `review_status='pending'` with `duplicate_of_id` set.
-**event_type values:** `music`, `comedy`, `performing_arts`, `arts`, `sports` (visible by default), `open_mic`, `happy_hour`, `civic`, `private_event`, `closure` (a venue-closed notice, added 2026-12-14), `exhibition` (added 2026-12-19, see Exhibitions below; hidden until the calendar's On View section exists), `other`
+**event_type values:** `music`, `comedy`, `performing_arts`, `arts`, `sports`, `film` (visible by default; `film` added 2026-12-31, not in the extraction prompt yet, so set by the classifier, JSON-LD `ScreeningEvent` or review), `open_mic`, `happy_hour`, `civic`, `private_event`, `closure` (a venue-closed notice, added 2026-12-14), `exhibition` (added 2026-12-19, see Exhibitions below; hidden until the calendar's On View section exists), `other`
 **visible:** boolean, default true for music/comedy, false for others
 
 ### past_events
