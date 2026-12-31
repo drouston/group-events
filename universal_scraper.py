@@ -1085,6 +1085,7 @@ VENUES = {
         "city": "Irving",
         "state": "TX",
         "wait_time": 5,
+        "load_more_id": "load-more-btn",
     },
     "billy_bobs": {
         "name": "Billy Bob's Texas",
@@ -1157,6 +1158,8 @@ VENUES = {
         "city": "Dallas",
         "state": "TX",
         "wait_time": 6,
+        # "View More" adds ~12 shows a click; 8 clicks (~5 weeks) stays under the 100k text cap.
+        "load_more_id": {"selector": "button.text-primary-blue.w-full", "wait": 3, "max": 8},
     },
     "longhorn_ballroom": {
         "name": "Longhorn Ballroom",
@@ -1972,6 +1975,10 @@ Return JSON: {"results": [{"i": 0, "type": "music"}, ...]}"""
             event['event_type'] = 'other'
 
 
+# Types the LLM invents that are a music genre (Dallas Symphony's 'classical', 2026-12-30).
+GENRE_TYPES = {'classical': 'Classical'}
+
+
 def assign_event_types(events, venue, llm=DEFAULT_LLM):
     """Type every event, for any scrape path: the venue's 'event_type' fixes one type for all;
     otherwise untyped events go to the names-only classifier unless 'classify_types' is False,
@@ -1982,6 +1989,9 @@ def assign_event_types(events, venue, llm=DEFAULT_LLM):
     elif venue.get('classify_types', True):
         classify_event_types(events, llm)
     for event in events:
+        if event.get('event_type') in GENRE_TYPES:
+            event['genre'] = event.get('genre') or GENRE_TYPES[event['event_type']]
+            event['event_type'] = 'music'
         event['event_type'] = event.get('event_type') or 'music'
         event['visible'] = event['event_type'] in VISIBLE_TYPES
 
