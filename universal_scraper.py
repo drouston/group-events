@@ -9,7 +9,7 @@ from dateutil.utils import today
 from difflib import SequenceMatcher
 from status_model import migrate_status_columns, legacy_status
 import event_matching as em
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlsplit, urlunsplit
 import requests
 from datetime import datetime, timedelta
 
@@ -389,7 +389,9 @@ VENUES = {
         "state": "TX",
         "event_type": "comedy",
         "venue_instruction": "Extract all comedy shows. This is a comedy club.",
-        "scroll_count": 5,
+        "scroll_count": 8,
+        # Same Live Nation infinite scroll as House of Blues: without it the Mac reads 36 of ~120 shows (2026-12-29).
+        "pagination_sentinel": ".chakra-spinner",
         # Added 2026-08-19: event_url is always the same generic /shows listing page (never
         # per-event) — same class of bug as Miller Outdoor Theatre's ticket_url, and it made
         # detect_url_date_conflicts() flag nearly every event here as a date-drift duplicate
@@ -985,7 +987,10 @@ VENUES = {
     },
     "esthers_follies": {
         "name": "Esther's Follies",
-        "url": "https://esthersfollies.com/tickets/",
+        # VBO box office plugin (the /events page embeds it): the NYE special plus the revue as one long run (single nights need a session).
+        "url": "https://plugin.vbotickets.com/plugin/loadplugin?siteid=DC104661-12C5-4CD9-AEEA-2C1872FAB646&page=ListEvents&o=7876&PluginType=Embed",
+        "venue_url": "https://esthersfollies.com/",
+        "strip_link_params": ["s"],
         "city": "Austin",
         "state": "TX",
         "wait_time": 5,
@@ -1598,7 +1603,10 @@ def check_response(status, html, url):
         raise SiteError('server_error', url, status)
     if status in (404, 410):
         raise SiteError('not_found', url, status)
-    text = BeautifulSoup(html, 'html.parser').get_text(' ', strip=True) if html else ''
+    soup = BeautifulSoup(html or '', 'html.parser')
+    for el in soup.select('.w-form-fail, .w-form-done'):  # Webflow's hidden form messages ("Oops! Something went wrong…")
+        el.decompose()
+    text = soup.get_text(' ', strip=True)
     if len(text) < SITE_ERROR_MAX_CHARS:
         hit = next((p for p in SITE_ERROR_TEXT if p in text.lower()), None)
         if hit:
@@ -2533,6 +2541,18 @@ def _note_llm(finish, input_tokens, output_tokens):
 CLAUDE_MODELS = {'haiku': 'claude-haiku-5-5', 'claude': 'claude-sonnet-5-5'}
 
 
+def parse_llm_json(text):
+    """(object, note): the JSON object in a reply, and any prose the model wrote around it.
+    Raises JSONDecodeError when there is no complete object (prose only, or cut off)."""
+    text = text.replace('```json', '').replace('```', '').strip()
+    start = re.search(r'\{\s*"events"', text) or re.search(r'\{', text)
+    if not start:
+        raise json.JSONDecodeError('no JSON object in reply', text, 0)
+    obj, end = json.JSONDecoder().raw_decode(text, start.start())
+    note = ' '.join(p.strip() for p in (text[:start.start()], text[end:]) if p.strip())
+    return obj, note
+
+
 def get_llm_response(system_prompt, user_prompt, llm=DEFAULT_LLM):
     """Route LLM request to the appropriate provider"""
     if llm == 'gpt4o':
@@ -2590,8 +2610,14 @@ def get_llm_response(system_prompt, user_prompt, llm=DEFAULT_LLM):
         if response.stop_reason == 'refusal':
             raise ValueError(f"{CLAUDE_MODELS[llm]} declined the request")
         text = ''.join(b.text for b in response.content if b.type == 'text').strip()
-        text = text.replace('```json', '').replace('```', '').strip()
-        return json.loads(text)
+        try:
+            result, note = parse_llm_json(text)
+        except json.JSONDecodeError:
+            # Prose only: keep it as the note when no JSON started (a cut-off reply is just JSON).
+            LAST_LLM_CALL['note'] = text if '{' not in text else ''
+            raise
+        LAST_LLM_CALL['note'] = note
+        return result
 
     elif llm == 'groq':
         from groq import Groq
@@ -2713,7 +2739,8 @@ def _record_llm(venue_name, n_events):
     call = dict(LAST_LLM_CALL)
     if not call:
         return
-    st = LLM_STATS.setdefault(venue_name, {'calls': 0, 'input_tokens': 0, 'output_tokens': 0, 'truncated': 0, 'unparsed': 0})
+    st = LLM_STATS.setdefault(venue_name, {'calls': 0, 'input_tokens': 0, 'output_tokens': 0, 'truncated': 0, 'unparsed': 0,
+                                           'notes': []})
     st['calls'] += 1
     st['unparsed'] += n_events is None
     st['input_tokens'] += call['input_tokens']
@@ -2722,6 +2749,9 @@ def _record_llm(venue_name, n_events):
     st['truncated'] += cut
     print(f"  [llm] finish={call['finish']} in={call['input_tokens']} out={call['output_tokens']} "
           f"events={'unparsed' if n_events is None else n_events}{' CUT OFF' if cut else ''}")
+    if call.get('note'):
+        st['notes'].append(call['note'])
+        print(f"  [llm] note: {call['note'][:500]}")
 
 
 def extract_events_with_llm_raw(content, venue_name, venue_url, is_html=False, venue_instruction=None, llm=DEFAULT_LLM, _depth=0, prompt_tier='full'):
@@ -3330,7 +3360,14 @@ def scrape_venue(venue_key, mode='daily', llm=DEFAULT_LLM, dry_run=False):
     _site = urlparse(venue.get('url', ''))
     generic_links = {u.rstrip('/') for u in (venue.get('url'), venue.get('venue_url'),
                                              f"{_site.scheme}://{_site.netloc}" if _site.netloc else None) if u}
+    strip_params = set(venue.get('strip_link_params', ()))
     for event in events:
+        if strip_params:  # per-session tokens would make the same show's link differ every run
+            for f in ('ticket_url', 'event_url'):
+                if event.get(f):
+                    parts = urlsplit(event[f])
+                    event[f] = urlunsplit(parts._replace(query=urlencode(
+                        [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in strip_params])))
         extracted = {f: event.get(f) for f in ('ticket_url', 'event_url')}
         if venue.get('aggregator'):  # venue and venue_url set by route_aggregator_events
             event['city'] = event.get('city') or venue['city']
@@ -4578,7 +4615,7 @@ def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None, erro
         c.execute(f'''ALTER TABLE scrape_stats ADD COLUMN IF NOT EXISTS {col} INTEGER DEFAULT 0''')
     for col, kind in (('run_id', 'TEXT'), ('run_source', 'TEXT'), ('duration_s', 'REAL'), ('events_read', 'INTEGER'),
                       ('page_chars', 'INTEGER'), ('skipped_unchanged', 'BOOLEAN DEFAULT FALSE'),
-                      ('date_marks', 'INTEGER'), ('error_kind', 'TEXT')):
+                      ('date_marks', 'INTEGER'), ('error_kind', 'TEXT'), ('llm_note', 'TEXT')):
         c.execute(f"ALTER TABLE scrape_stats ADD COLUMN IF NOT EXISTS {col} {kind}")
     llm = LLM_STATS.pop(venue_name, {})
     started = VENUE_RUN.get('started')
@@ -4598,8 +4635,8 @@ def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None, erro
          new_events, canceled_events, total_pending, scrape_mode, updated_events, date_corrections,
          content_changes, splits, error, link_changes, unstable_reads,
          llm_calls, llm_input_tokens, llm_output_tokens, llm_truncations, llm_unparsed,
-         run_id, run_source, duration_s, events_read, page_chars, skipped_unchanged, date_marks, error_kind)
-        VALUES ({', '.join([ph] * 29)})''',
+         run_id, run_source, duration_s, events_read, page_chars, skipped_unchanged, date_marks, error_kind, llm_note)
+        VALUES ({', '.join([ph] * 30)})''',
         (today, venue_name,
          stats.get('inserted', 0) + stats.get('skipped', 0),
          row[0], row[2],
@@ -4618,7 +4655,8 @@ def log_scrape_stats(venue_name, mode, stats, canceled_count=0, error=None, erro
          llm.get('truncated', 0), llm.get('unparsed', 0),
          RUN['id'], RUN['source'], round(time.time() - started, 1) if started else None,
          VENUE_RUN.get('events_read'), VENUE_RUN.get('page_chars'), VENUE_RUN.get('skipped_unchanged', False),
-         VENUE_RUN.get('date_marks'), error_kind if error else None))
+         VENUE_RUN.get('date_marks'), error_kind if error else None,
+         ' | '.join(llm.get('notes', []))[:2000] or None))
     conn.commit()
     conn.close()
 

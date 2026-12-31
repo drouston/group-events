@@ -83,7 +83,7 @@ def check_runs(c, since):
 
 
 def check_venues(c, since_date, write):
-    out = {'health_changes': [], 'blocked': [], 'site_errors': [], 'errors': [], 'repeat_problems': [], 'llm_unreadable': [], 'llm_cut_off': [],
+    out = {'health_changes': [], 'blocked': [], 'site_errors': [], 'errors': [], 'repeat_problems': [], 'llm_unreadable': [], 'llm_cut_off': [], 'llm_notes': [],
            'short_reads': [], 'short_pages': [], 'tiny_pages': [], 'unchanged_pages': [], 'captures': [], 'capture_requests': [],
            'approve_on_ineligible': [], 'approve_off_eligible': [], 'unstable': [], 'not_run': []}
     stat_cols = [r[0] for r in q(c, "SELECT column_name FROM information_schema.columns WHERE table_name='scrape_stats'")]
@@ -91,6 +91,7 @@ def check_venues(c, since_date, write):
     # Rows from before run tracking have skipped_unchanged backfilled as FALSE; treat them as unknown.
     extra = (", page_chars, CASE WHEN run_id IS NULL THEN NULL ELSE skipped_unchanged END, llm_unparsed"
              if has_new else ', NULL, NULL, 0')
+    extra += ', llm_note' if 'llm_note' in stat_cols else ', NULL'
     rows = q(c, f'''SELECT scrape_date, venue, scrape_mode, total_scraped, error, COALESCE(splits, 0),
                            COALESCE(unstable_reads, 0), COALESCE(llm_truncations, 0){extra}
                     FROM scrape_stats WHERE scrape_mode NOT IN ('leak_monitor', 'inactive_check') AND scrape_date >= %s ORDER BY id''',
@@ -98,7 +99,7 @@ def check_venues(c, since_date, write):
     history = defaultdict(list)
     pages = defaultdict(list)
     unchanged_since = {}  # venue -> (first date of the current unchanged streak, chars)
-    for date, venue, mode, total, error, splits, unstable, cut, chars, skipped, unparsed in rows:
+    for date, venue, mode, total, error, splits, unstable, cut, chars, skipped, unparsed, note in rows:
         recent = date >= since_date
         local = ' (local venue)' if venue in LOCAL_VENUES else ''
         if recent:
@@ -109,6 +110,8 @@ def check_venues(c, since_date, write):
                     dict(venue=venue + local, date=date, mode=mode, error=error[:200]))
             if unparsed:
                 out['llm_unreadable'].append(dict(venue=venue, date=date, responses=unparsed))
+            if note:
+                out['llm_notes'].append(dict(venue=venue, date=date, note=note[:300]))
             if cut:
                 out['llm_cut_off'].append(dict(venue=venue, date=date, responses=cut))
             if unstable:
@@ -331,6 +334,8 @@ def render(report):
         L.append(f"- Inactive, still quiet: {', '.join(quiet)}")
     for e in venues['llm_unreadable']:
         L.append(f"- **LLM output unreadable:** {e['venue']} {e['date']} ({e['responses']} response(s))")
+    for e in venues.get('llm_notes', []):
+        L.append(f"- **LLM note:** {e['venue']} {e['date']}: {e['note']}")
     for e in venues['llm_cut_off']:
         L.append(f"- **LLM output cut off:** {e['venue']} {e['date']} ({e['responses']})")
     for e in venues['short_reads']:

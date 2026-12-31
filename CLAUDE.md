@@ -92,6 +92,8 @@ python3 universal_scraper.py --mode onboard     # New venue, skip hash, filter p
 
 Claude calls are streamed (`max_tokens` 64000; the SDK refuses large non-streamed calls), thinking disabled (it adds billed output tokens), no `temperature` (current Claude models reject it), and retried once after 15s if the connection drops (the SDK doesn't retry a stream that drops mid-response). Each extraction call logs `[llm] finish=… in=… out=… events=…`, and per-venue totals go to `scrape_stats` (`llm_calls`, `llm_input_tokens`, `llm_output_tokens`, `llm_truncations`). A truncation is `finish=length` (OpenAI) or `max_tokens` (Claude).
 
+**LLM notes (2026-12-30):** Haiku sometimes writes prose around the JSON (or instead of it) when a page doesn't fit the task: an empty iframe page, a loading widget, dates it isn't sure of. `parse_llm_json` reads the JSON out of the reply and keeps the surrounding text as a note: logged as `[llm] note:`, stored in `scrape_stats.llm_note`, listed by the scrape check. A prose-only reply still fails the venue for that run, with its text kept as the note. Notes are review hints, never applied to events. **Considered, not done:** a `page_note` field in the prompt's JSON so every run can report what it noticed, or a JSON schema (`output_config.format`) that rules out prose entirely; both are prompt changes needing `prompt_lab.py` re-tests on every tier. Decide after a few weeks of notes show whether they're useful.
+
 ### Switch to Claude Haiku 5.5 (2026-11-25)
 **Why:** splits and short reads were output-side problems. gpt-4o-mini stops at 16,384 output tokens; a cut-off response is unparseable, so the page is split and re-read (Secret Group: 3 calls, 36K output tokens, 44% wasted), and the split drops boundary events. Separately, it sometimes returns valid but short JSON (Secret Group stopping after today, Toyota returning 1 event, Improv/Smart Financial stopping after page 1). Short reads twice in a row cancel real shows (Riot's Dec 15-21 week, 16 shows, 2026-11-22).
 
@@ -220,7 +222,7 @@ cap_city_comedy       # Cap City Comedy Club (Seat Engine JSON-LD, no LLM)
 velveeta_room         # The Velveeta Room (Seat Engine, partial capture)
 fallout_theater       # Fallout Theater
 ballroom_29th_street  # 29th Street Ballroom (formerly Spider House Ballroom)
-esthers_follies       # Esther's Follies (weekly revue, not a touring-act calendar)
+esthers_follies       # Esther's Follies (VBO box office plugin; saves specials only, the revue's run starts in 2019)
 cheer_up_charlies     # Cheer Up Charlie's (inactive: open, but shows are only in a TuneHatch widget; reader parked)
 antones_austin        # Antone's Nightclub (homepage list, paginated; /calendar/ is an AJAX month grid)
 continental_club_austin # Continental Club Austin + Continental Gallery (Timely API)

@@ -115,6 +115,7 @@ def test_check_response():
     assert kind(403) == 'block 403' and kind(429) == 'block 429'
     assert kind(200, '<html><body>This website is under heavy load (queue full)</body></html>') == 'error_page'
     assert kind(0, '<p>We are sorry, but something went wrong (500)</p>') == 'error_page'
+    assert kind(200, '<p>Shows</p><div class="w-form-fail">Oops! Something went wrong while submitting the form.</div>') is None
 
 
 def test_site_error_skips_without_suspending():
