@@ -290,6 +290,8 @@ VENUES = {
         # times with near-identical titles — same false-positive class as Secret Group (ce1dcdf).
         "dupe_check_start_time": True,
         "multi_show": True,
+        # One link per show night, never reused across dates (2026-12-31); ticket_url is the same link.
+        "link_trust": {"event_url": "key"},
     },
     "axelrad": {
         "auto_approve": True,  # eligible on venue health 2026-11-17
