@@ -31,10 +31,10 @@ CITIES = {
 POST_TYPES = {
     'tonight': {'theme': 'fri', 'cover': 'social/cover_tonight.html', 'top_label': 'TONIGHT IN {code}', 'badge': 'TONIGHT'},
     'weekend': {'theme': 'thu', 'cover': 'social/cover_days.html', 'top_label': 'THIS WEEKEND IN {code}', 'badge': None, 'heading': 'THIS WEEKEND IN'},
-    'week':    {'theme': 'mon', 'cover': 'social/cover_days.html', 'top_label': 'THIS WEEK IN {code}', 'badge': None, 'heading': 'THIS WEEK IN',
-                'cover_only': True},
+    'week':    {'theme': 'mon', 'cover': 'social/cover_days.html', 'top_label': 'THIS WEEK IN {code}', 'badge': None, 'heading': 'THIS WEEK IN'},
 }
-# cover_only: a single summary slide listing every pick by day (no event or closing slides).
+# A post is one cover slide listing every pick. post['event_slides'] adds a slide per event and a closing
+# slide (event.html, closing.html), off by default since 2026-12-31.
 
 TAGLINE = 'live music · comedy · parties'
 
@@ -91,21 +91,22 @@ def build_slides(post: dict, font_base: str) -> list[Slide]:
     start, end = date.fromisoformat(post['start']), date.fromisoformat(post['end'])
     if post['type'] == 'tonight':
         cover_ctx = {**base, 'day_name': start.strftime('%a').upper(), 'date_digits': list(md(start)),
-                     'tagline': TAGLINE, 'events': events}
+                     'tagline': TAGLINE, 'events': events, 'full': not post.get('event_slides')}
     else:
         by_day: dict[date, list] = {}
         for e in sorted(events, key=lambda x: (x['start_date'], x.get('start_time') or '99')):
             by_day.setdefault(e['start_date'], []).append(e)
         n_days = len(by_day)
-        full = kind.get('cover_only')
+        full = not post.get('event_slides')
         per_day = None if full else (3 if n_days <= 3 else 2)
         days = [{'label': f"{d.strftime('%a').upper()} {md(d)}", 'events': evs[:per_day]}
                 for d, evs in sorted(by_day.items())]
         cover_ctx = {**base, 'heading': kind['heading'], 'hero_size': 96 if full else (230 if n_days <= 3 else 170),
                      'range_start': md(start), 'range_end': md(end), 'days': days, 'full': full,
-                     'day_cols': min(n_days, 3) if n_days <= 3 else 2}
+                     'day_cols': min(n_days, 3) if n_days <= 3 else 2,
+                     'ev_size': 26}
     slides.append(Slide('00_cover', kind['cover'], cover_ctx))
-    if kind.get('cover_only'):
+    if not post.get('event_slides'):
         return slides
 
     for i, e in enumerate(events, start=2):
@@ -135,7 +136,7 @@ def render_html(post: dict, font_base: str) -> list[tuple[str, str]]:
 def render_pngs(post: dict) -> list[tuple[str, bytes]]:
     """[(slide name, png bytes)], screenshotted in headless Chrome at exactly 1080x1350.
 
-    A full-day cover drops events that don't fit their card; post['events'] is trimmed to match."""
+    A cover-only post drops events that don't fit the cover; post['events'] is trimmed to match."""
     from selenium import webdriver
     from selenium.webdriver.chrome.options import Options
 
@@ -158,7 +159,7 @@ def render_pngs(post: dict) -> list[tuple[str, bytes]]:
                 driver.get(path.as_uri())
                 driver.execute_async_script('const done = arguments[0]; document.fonts.ready.then(() => done());')
                 out.append((name, driver.get_screenshot_as_png()))
-                if POST_TYPES[post['type']].get('cover_only'):
+                if not post.get('event_slides'):
                     shown = {str(x) for x in driver.execute_script(
                         "return [...document.querySelectorAll('.ev[data-id]')].map(e => e.dataset.id)")}
                     post['events'] = [e for e in post['events'] if str(e['id']) in shown]

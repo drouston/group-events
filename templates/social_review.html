@@ -34,7 +34,7 @@ input[type=text],textarea{width:100%;box-sizing:border-box;font:inherit;padding:
 
 {% if p.slides %}
 <div class="slides">
-  {% for s in p.slides %}<img src="{{ url_for('social.slide', post_id=p.id, n=s.n) }}?v={{ p.approved_at or p.created_at }}{{ loop.index }}" alt="Slide {{ s.n + 1 }}: {{ s.name }}">{% endfor %}
+  {% for s in p.slides %}<img src="{{ url_for('social.slide', post_id=p.id, n=s.n) }}?v={{ (p.updated_at or p.created_at) | replace(':', '') }}{{ loop.index }}" alt="Slide {{ s.n + 1 }}: {{ s.name }}">{% endfor %}
 </div>
 {% else %}
 <p>No slides: this post was skipped (too few events).</p>

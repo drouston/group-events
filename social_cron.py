@@ -3,6 +3,8 @@
     python social_cron.py                         # today's post type (Mon week, Thu weekend, Fri tonight), all cities
     python social_cron.py --type weekend --city HOU --date 2026-12-17 --dry-run --out out/
     python social_cron.py --type tonight --force  # rebuild a post that's still pending review
+    python social_cron.py --feature 13937,19675   # these events must be picked
+    python social_cron.py --event-slides          # add a slide per event (and a closing slide) after the cover
 
 Runs on Railway as a cron (Mon/Thu/Fri mornings). Instagram publishing is not built yet:
 an approved post is downloaded from its review page and posted by hand.
@@ -17,7 +19,8 @@ from zoneinfo import ZoneInfo
 from social import notify, picker, render, store, writer
 
 
-def build(conn, city: str, post_type: str, day: date, dry_run: bool, out: Path | None, force: bool, email: bool) -> None:
+def build(conn, city: str, post_type: str, day: date, dry_run: bool, out: Path | None, force: bool, email: bool,
+          featured: list[int] | None = None, event_slides: bool = False) -> None:
     start, end = (d.isoformat() for d in picker.window(post_type, day))
     tag = f'{city} {post_type} {start}'
     existing = None if dry_run else store.find(conn, city, post_type, start)
@@ -29,13 +32,15 @@ def build(conn, city: str, post_type: str, day: date, dry_run: bool, out: Path |
     lo = picker.RULES[post_type]['picks'][0]
     print(f'[social] {tag}: {len(cands)} candidates')
     post = {'city': city, 'type': post_type, 'start': start, 'end': end, 'events': []}
+    if event_slides:
+        post['event_slides'] = True
     if len(picker.venue_cap(post_type, cands)) < lo:
         print(f'[social] {tag}: fewer than {lo} usable events, skipping post')
         if not dry_run and not existing:
             store.create(conn, post, 'skipped', True, '', False)
         return
 
-    w = writer.write_post(city, post_type, start, end, cands)
+    w = writer.write_post(city, post_type, start, end, cands, featured=featured)
     post['events'] = w['events']
     slides = render.render_pngs(post)
     review = store.REVIEW_REQUIRED.get((city, post_type), True)
@@ -70,6 +75,8 @@ def main() -> None:
     ap.add_argument('--out', type=Path)
     ap.add_argument('--force', action='store_true', help='rebuild a post still pending review or skipped')
     ap.add_argument('--no-email', action='store_true')
+    ap.add_argument('--feature', help='comma-separated event ids that must be picked (other cities ignore them)')
+    ap.add_argument('--event-slides', action='store_true', help='add a slide per event after the cover')
     args = ap.parse_args()
 
     day = date.fromisoformat(args.date) if args.date else datetime.now(ZoneInfo('America/Chicago')).date()
@@ -83,7 +90,9 @@ def main() -> None:
     failed = []
     for city in [args.city] if args.city else store.ENABLED_CITIES:
         try:
-            build(conn, city, post_type, day, args.dry_run, args.out, args.force, not args.no_email)
+            build(conn, city, post_type, day, args.dry_run, args.out, args.force, not args.no_email,
+                  featured=[int(x) for x in args.feature.split(',')] if args.feature else None,
+                  event_slides=args.event_slides)
         except Exception as ex:  # noqa: BLE001 -- one city's failure shouldn't stop the others
             conn.rollback()
             print(f'[social] {city} {post_type} failed: {type(ex).__name__}: {ex}')

@@ -16,8 +16,9 @@
 .win{min-height:0}
 .day-bar{font-size:34px;padding:4px 12px}
 .day-body{margin:6px;padding:12px;gap:10px;overflow:hidden;min-height:0}
-.ev-name{font-size:20px;line-height:1.15}
-.ev-venue{margin-top:1px;font-size:15px;line-height:1.2}
+.days{--ev:{{ ev_size }}px}
+.ev-name{font-size:var(--ev);line-height:1.15}
+.ev-venue{margin-top:1px;font-size:calc(var(--ev) * 0.75);line-height:1.2}
 {% endif %}
 {% endblock %}
 {% block content %}
@@ -51,10 +52,13 @@
 {% if full %}
 <p class="kicker" style="font-size:26px;letter-spacing:4px">FULL LIST + TICKETS: {{ city.domain | upper }}</p>
 <script>
-// Safety net: drop events that don't fit their day's card.
-document.fonts.ready.then(() => document.querySelectorAll('.day-body').forEach(b => {
-  while (b.scrollHeight > b.clientHeight && b.children.length > 1) b.lastElementChild.remove();
-}));
+// Shrink the text until every card fits (down to 18px), then drop events that still don't.
+document.fonts.ready.then(() => {
+  const days = document.querySelector('.days'), bodies = [...document.querySelectorAll('.day-body')];
+  const over = () => bodies.some(b => b.scrollHeight > b.clientHeight);
+  for (let px = {{ ev_size }}; px > 18 && over(); px--) days.style.setProperty('--ev', (px - 1) + 'px');
+  bodies.forEach(b => { while (b.scrollHeight > b.clientHeight && b.children.length > 1) b.lastElementChild.remove(); });
+});
 </script>
 {% else %}
 <div class="grow"></div>

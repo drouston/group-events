@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import os
+import time
 
 import requests
 from itsdangerous import BadSignature, URLSafeTimedSerializer
@@ -46,7 +47,7 @@ def send_review_email(post: dict, post_id: int) -> None:
               else 'Waiting for your approval.')
     body = f"""<p>{action}</p>
 <p><a href="{url}" style="display:inline-block;padding:12px 20px;background:#1c0b45;color:#fff;text-decoration:none;font-weight:bold">Review post</a></p>
-<p><img src="{BASE_URL}/social/{post_id}/0.png" width="360" alt="Cover slide"></p>
+<p><img src="{BASE_URL}/social/{post_id}/0.png?v={int(time.time())}" width="360" alt="Cover slide"></p>
 <ol>{picks}</ol>
 <pre style="white-space:pre-wrap;font-family:inherit">{html.escape(post['caption'])}</pre>"""
 

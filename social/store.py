@@ -88,12 +88,12 @@ def save_slides(conn, post_id: int, slides: list[tuple[str, bytes]]) -> None:
 def get(conn, post_id: int) -> dict | None:
     c = conn.cursor()
     c.execute(f'''SELECT id, city, post_type, start_date, end_date, status, review_required, post_json, caption,
-                  llm_ok, created_at, approved_at, published_at, error FROM social_posts WHERE id={PH}''', (post_id,))
+                  llm_ok, created_at, approved_at, published_at, error, updated_at FROM social_posts WHERE id={PH}''', (post_id,))
     row = c.fetchone()
     if not row:
         return None
     keys = ('id', 'city', 'post_type', 'start_date', 'end_date', 'status', 'review_required', 'post_json',
-            'caption', 'llm_ok', 'created_at', 'approved_at', 'published_at', 'error')
+            'caption', 'llm_ok', 'created_at', 'approved_at', 'published_at', 'error', 'updated_at')
     post = dict(zip(keys, row))
     post['post'] = json.loads(post.pop('post_json'))
     c.execute(f'SELECT n, name FROM social_slides WHERE post_id={PH} ORDER BY n', (post_id,))
