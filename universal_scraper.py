@@ -483,6 +483,31 @@ VENUES = {
         "schedule_group": "afternoon",
         "auto_approve": True,
     },
+    "club_at_rudz": {
+        "name": "The Club at Rudz",
+        "aliases": ["Club at Rudz"],
+        # Comedy upstairs at Rudyard's (replaced The Riot there); its own site only links to this Eventbrite page.
+        "url": "https://www.eventbrite.com/o/121606546526",
+        "venue_url": "https://www.theclubatrudz.com/",
+        "city": "Houston",
+        "state": "TX",
+        "wait_time": 6,
+        "scroll_count": 6,  # infinite scroll: 12 events per load (28 upcoming on 2026-12-31)
+        "trim_hidden_text": True,  # also opens a desktop-size window; at 800x600 Eventbrite never loads past 12
+        "event_type": "comedy",
+        "dupe_check_start_time": True,  # early and late shows, like The Riot
+        "multi_show": True,
+    },
+    "mood_room": {
+        "name": "The Mood Room",
+        "url": "https://www.themoodroomhouston.com/events",  # Squarespace; posts events close to the date
+        "venue_url": "https://www.themoodroomhouston.com/",
+        "city": "Houston",
+        "state": "TX",
+        "wait_time": 5,
+        "schedule_group": "afternoon",
+        "auto_approve": True,
+    },
     "scout_bar": {
         "auto_approve": True,  # eligible on venue health 2026-11-17
         "name": "Scout Bar",

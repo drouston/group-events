@@ -178,6 +178,8 @@ bayou_music_center  # Bayou Music Center (Live Nation JSON-LD)
 secret_group        # The Secret Group (comedy/music, EaDo)
 hotel_lucine        # Hotel Lucine (Galveston; Cloudflare blocks Railway and the Mac)
 echoes_htx          # Echoes (Montrose, site posts same-day ephemeral events — location on-site TBD, under active observation)
+mood_room           # The Mood Room (EaDo, Ironworks Marketplace; Squarespace, posts close to the date; afternoon group, auto-approve like Echoes)
+club_at_rudz        # The Club at Rudz (comedy upstairs at Rudyard's, replaced The Riot there; Eventbrite organizer page, needs the desktop window to load all shows)
 scout_bar           # Scout Bar
 armadillo_palace    # Goode Company Armadillo Palace
 moth                # MOTH Presents
